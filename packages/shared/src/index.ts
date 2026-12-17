@@ -5,5 +5,6 @@ export const DRIVE_ROOT_FOLDER_NAME = 'RiverScrap';
 export * from './types';
 export * from './normalize';
 export * from './tags';
+export * from './collections';
 export * from './markdown';
 export * from './drive-client';

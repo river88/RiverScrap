@@ -22,9 +22,10 @@ interface ExportModalProps {
   isDemo: boolean;
   onClose: () => void;
   onNotify: (msg: string) => void;
+  onExported?: (scrap: ScrapItem) => void;
 }
 
-export function ExportModal({ scrap, isDemo, onClose, onNotify }: ExportModalProps) {
+export function ExportModal({ scrap, isDemo, onClose, onNotify, onExported }: ExportModalProps) {
   const cardRef = useRef<HTMLDivElement>(null);
   const [includeMemo, setIncludeMemo] = useState(false);
   const [includeSourceUrl, setIncludeSourceUrl] = useState(true);
@@ -52,6 +53,7 @@ export function ExportModal({ scrap, isDemo, onClose, onNotify }: ExportModalPro
       const msg = await fn();
       setDoneAction(key);
       onNotify(msg);
+      onExported?.(scrap);
       setTimeout(() => setDoneAction((prev) => (prev === key ? null : prev)), 2500);
     } catch (err) {
       // 사용자가 iOS 공유 시트를 닫아 취소한 경우(AbortError)는 조용히 무시

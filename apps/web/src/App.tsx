@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
   LayoutGrid,
@@ -11,9 +11,16 @@ import {
 } from 'lucide-react';
 import {
   buildTagTree,
+  countOldDocBuckets,
   deleteTagInList,
+  getEngagementScore,
+  getOldDocBucket,
+  isFrequentlyViewed,
+  isSharedScrap,
+  matchesEngagementFilter,
   matchesTagFilter,
   mergeTagsInList,
+  OLD_DOC_BUCKETS,
   renameTagInList,
   type ScrapItem,
   type SourceType,
@@ -24,9 +31,9 @@ import { ExportModal } from './components/ExportModal';
 import { LoginView } from './components/LoginView';
 import { ScrapCard } from './components/ScrapCard';
 import { ScrapDetailModal } from './components/ScrapDetailModal';
-import { Sidebar, type SpecialFolder } from './components/Sidebar';
+import { Sidebar, type SidebarSelection } from './components/Sidebar';
 import { TagManagerModal } from './components/TagManagerModal';
-import { clearAllCache, getAllCachedScraps } from './sync/db';
+import { clearAllCache, getAllCachedScraps, putCachedScrap } from './sync/db';
 import { loadDemoScraps, resetDemoScraps, saveDemoScraps } from './sync/demo-data';
 import { deleteDriveScrap, syncWithGoogleDrive, updateDriveScrap } from './sync/sync-engine';
 
@@ -61,8 +68,7 @@ export default function App() {
 
   // 필터 및 뷰 상태
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [selectedFolder, setSelectedFolder] = useState<SpecialFolder>('all');
-  const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const [selection, setSelection] = useState<SidebarSelection>({ type: 'all' });
   const [selectedSource, setSelectedSource] = useState<SourceType | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [datePreset, setDatePreset] = useState<DatePreset>('all');
@@ -78,6 +84,9 @@ export default function App() {
     setViewMode(mode);
     localStorage.setItem('riverscrap_view_mode', mode);
   };
+
+  // 짧은 시간 내 같은 글 중복 클릭으로 조회수가 부풀려지지 않도록 30초 쿨다운 기록
+  const recentViewAtRef = useRef<Map<string, number>>(new Map());
 
   // 모달 상태
   const [activeScrapId, setActiveScrapId] = useState<string | null>(null);
@@ -142,6 +151,57 @@ export default function App() {
     notify('Google Drive에 저장했습니다.');
   };
 
+  /** 게시물 열람 시 조회수 기록 (로컬 즉시 반영 + 3회 단위로 조용히 Drive 백그라운드 동기화) */
+  const handleOpenScrap = (scrap: ScrapItem) => {
+    setActiveScrapId(scrap.id);
+
+    const nowMs = Date.now();
+    const lastViewed = recentViewAtRef.current.get(scrap.id) ?? 0;
+    if (nowMs - lastViewed < 30_000) return;
+    recentViewAtRef.current.set(scrap.id, nowMs);
+
+    const nextCount = (scrap.viewCount ?? 0) + 1;
+    const updated: ScrapItem = {
+      ...scrap,
+      viewCount: nextCount,
+      lastViewedAt: new Date(nowMs).toISOString(),
+    };
+
+    setScraps((prev) => {
+      const next = prev.map((s) => (s.id === updated.id ? updated : s));
+      if (isDemo) saveDemoScraps(next);
+      return next;
+    });
+
+    if (!isDemo) {
+      void putCachedScrap(updated);
+      if (nextCount % 3 === 0) {
+        void updateDriveScrap(updated).catch(() => {});
+      }
+    }
+  };
+
+  /** 외부 내보내기·공유 완료 시 공유 횟수 기록 (로컬 즉시 반영 + Drive 백그라운드 동기화) */
+  const handleExportedScrap = (scrap: ScrapItem) => {
+    const updated: ScrapItem = {
+      ...scrap,
+      shareCount: (scrap.shareCount ?? 0) + 1,
+      lastSharedAt: new Date().toISOString(),
+    };
+
+    setScraps((prev) => {
+      const next = prev.map((s) => (s.id === updated.id ? updated : s));
+      if (isDemo) saveDemoScraps(next);
+      return next;
+    });
+
+    if (!isDemo) {
+      void updateDriveScrap(updated).catch(() => {
+        void putCachedScrap(updated);
+      });
+    }
+  };
+
   const handleDeleteScrap = async (target: ScrapItem) => {
     if (isDemo) {
       const next = scraps.filter((s) => s.id !== target.id);
@@ -195,7 +255,7 @@ export default function App() {
     }
   };
 
-  // 태그 트리 및 전체 고유 태그 목록
+  // 사이드바 집계
   const tagTree = useMemo(() => buildTagTree(scraps), [scraps]);
   const allTags = useMemo(() => {
     const set = new Set<string>();
@@ -207,25 +267,46 @@ export default function App() {
 
   const favoriteCount = useMemo(() => scraps.filter((s) => s.favorite).length, [scraps]);
   const untaggedCount = useMemo(() => scraps.filter((s) => s.tags.length === 0).length, [scraps]);
+  const oldDocStats = useMemo(() => countOldDocBuckets(scraps), [scraps]);
+  const engagementCounts = useMemo(() => {
+    let all = 0;
+    let frequent = 0;
+    let shared = 0;
+    for (const s of scraps) {
+      const isFreq = isFrequentlyViewed(s);
+      const isShr = isSharedScrap(s);
+      if (isFreq) frequent += 1;
+      if (isShr) shared += 1;
+      if (isFreq || isShr) all += 1;
+    }
+    return { all, frequent, shared };
+  }, [scraps]);
 
   // 필터링된 스크랩 목록
   const filteredScraps = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const todayYmd = getLocalYmd();
-    const d7 = new Date();
+    const now = new Date();
+    const todayYmd = getLocalYmd(now);
+    const d7 = new Date(now);
     d7.setDate(d7.getDate() - 7);
     const d7Ymd = getLocalYmd(d7);
-    const d30 = new Date();
+    const d30 = new Date(now);
     d30.setDate(d30.getDate() - 30);
     const d30Ymd = getLocalYmd(d30);
 
-    return scraps.filter((item) => {
-      if (selectedTag) {
-        if (!matchesTagFilter(item.tags, selectedTag)) return false;
-      } else if (selectedFolder === 'favorites' && !item.favorite) {
-        return false;
-      } else if (selectedFolder === 'untagged' && item.tags.length > 0) {
-        return false;
+    const list = scraps.filter((item) => {
+      if (selection.type === 'tag') {
+        if (!matchesTagFilter(item.tags, selection.tagPath)) return false;
+      } else if (selection.type === 'favorites') {
+        if (!item.favorite) return false;
+      } else if (selection.type === 'untagged') {
+        if (item.tags.length > 0) return false;
+      } else if (selection.type === 'engagement') {
+        if (!matchesEngagementFilter(item, selection.filter)) return false;
+      } else if (selection.type === 'old') {
+        const bucket = getOldDocBucket(item.createdAt, now);
+        if (!bucket) return false;
+        if (selection.bucket !== 'all' && bucket !== selection.bucket) return false;
       }
 
       if (selectedSource !== 'all' && item.sourceType !== selectedSource) {
@@ -257,10 +338,28 @@ export default function App() {
 
       return true;
     });
+
+    // '자주 찾는 문서' 선택 시 활용도(공유·조회수) 높은 순으로 정렬
+    if (selection.type === 'engagement') {
+      return [...list].sort((a, b) => {
+        if (selection.filter === 'frequent') {
+          return (b.viewCount ?? 0) - (a.viewCount ?? 0) || b.createdAt.localeCompare(a.createdAt);
+        }
+        if (selection.filter === 'shared') {
+          return (
+            (b.shareCount ?? 0) - (a.shareCount ?? 0) || b.createdAt.localeCompare(a.createdAt)
+          );
+        }
+        return (
+          getEngagementScore(b) - getEngagementScore(a) || b.createdAt.localeCompare(a.createdAt)
+        );
+      });
+    }
+
+    return list;
   }, [
     scraps,
-    selectedTag,
-    selectedFolder,
+    selection,
     selectedSource,
     searchQuery,
     datePreset,
@@ -321,13 +420,28 @@ export default function App() {
     );
   }
 
-  const currentHeading = selectedTag
-    ? `#${selectedTag}`
-    : selectedFolder === 'favorites'
-      ? '즐겨찾기'
-      : selectedFolder === 'untagged'
-        ? '미분류 (태그 없음)'
-        : '전체 스크랩';
+  const currentHeading = (() => {
+    if (selection.type === 'tag') return `#${selection.tagPath}`;
+    if (selection.type === 'favorites') return '즐겨찾기';
+    if (selection.type === 'untagged') return '미분류 (태그 없음)';
+    if (selection.type === 'engagement') {
+      if (selection.filter === 'frequent') return '자주 읽어본 문서 (조회 3회 이상)';
+      if (selection.filter === 'shared') return '공유한 문서';
+      return '자주 찾는 문서 (많이 본 · 공유한 순)';
+    }
+    if (selection.type === 'old') {
+      if (selection.bucket === 'all') return '오래전 문서 (1개월 이전 전체)';
+      const meta = OLD_DOC_BUCKETS.find((b) => b.key === selection.bucket);
+      return meta ? `오래전 문서 · ${meta.label} (${meta.description})` : '오래전 문서';
+    }
+    return '전체 스크랩';
+  })();
+
+  const hasActiveFilter =
+    selection.type !== 'all' ||
+    selectedSource !== 'all' ||
+    datePreset !== 'all' ||
+    Boolean(searchQuery);
 
   return (
     <div className="min-h-dvh bg-slate-950 text-slate-100 flex">
@@ -339,16 +453,13 @@ export default function App() {
         totalCount={scraps.length}
         favoriteCount={favoriteCount}
         untaggedCount={untaggedCount}
+        engagementCounts={engagementCounts}
+        oldDocStats={oldDocStats}
         tagTree={tagTree}
-        selectedFolder={selectedFolder}
-        selectedTag={selectedTag}
+        selection={selection}
         selectedSource={selectedSource}
-        onSelectFolder={(folder) => {
-          setSelectedTag(null);
-          setSelectedFolder(folder);
-        }}
-        onSelectTag={(tag) => setSelectedTag(tag)}
-        onSelectSource={(source) => setSelectedSource(source)}
+        onSelect={setSelection}
+        onSelectSource={setSelectedSource}
         onOpenTagManager={() => setTagManagerOpen(true)}
         onResetDemo={() => {
           const fresh = resetDemoScraps();
@@ -501,24 +612,23 @@ export default function App() {
           <div className="bg-emerald-500/10 border-b border-emerald-500/20 px-4 sm:px-6 py-2 text-xs text-emerald-200 flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              로컬 데모 모드입니다. 폴더형 태그, 편집, PNG/PDF 내보내기 기능을 자유롭게 테스트해 보세요!
+              로컬 데모 모드입니다. 자주 찾는 문서, 오래전 문서, 폴더형 태그, PNG/PDF 내보내기를 자유롭게 테스트해 보세요!
             </span>
           </div>
         )}
 
-        {/* 본문 타임라인 */}
+        {/* 본문 */}
         <main className="flex-1 px-4 sm:px-6 py-6 max-w-6xl w-full mx-auto pb-safe">
           <div className="flex items-center justify-between mb-5">
             <div>
               <h2 className="text-lg font-bold text-white">{currentHeading}</h2>
               <p className="text-xs text-slate-500 mt-0.5">{filteredScraps.length}개의 스크랩</p>
             </div>
-            {(selectedTag || selectedSource !== 'all' || datePreset !== 'all' || searchQuery) && (
+            {hasActiveFilter && (
               <button
                 type="button"
                 onClick={() => {
-                  setSelectedTag(null);
-                  setSelectedFolder('all');
+                  setSelection({ type: 'all' });
                   setSelectedSource('all');
                   setDatePreset('all');
                   setSearchQuery('');
@@ -530,12 +640,34 @@ export default function App() {
             )}
           </div>
 
-          {groupedByDate.length === 0 ? (
+          {filteredScraps.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-800 py-16 px-4 text-center space-y-2">
               <p className="text-sm font-medium text-slate-300">조건에 맞는 스크랩이 없습니다.</p>
               <p className="text-xs text-slate-500">
-                검색어나 날짜·태그 필터를 조정하거나 크롬/웨일 확장에서 새 글을 스크랩해 보세요.
+                검색어나 날짜·분류 필터를 조정하거나 크롬/웨일 확장에서 새 글을 스크랩해 보세요.
               </p>
+            </div>
+          ) : selection.type === 'engagement' ? (
+            // 자주 찾는 문서는 활용도 순 랭킹으로 바로 표시
+            <div
+              className={
+                viewMode === 'grid'
+                  ? 'grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4'
+                  : 'space-y-2.5'
+              }
+            >
+              {filteredScraps.map((scrap) => (
+                <ScrapCard
+                  key={scrap.id}
+                  scrap={scrap}
+                  isDemo={isDemo}
+                  viewMode={viewMode}
+                  onOpen={handleOpenScrap}
+                  onToggleFavorite={(s) => void handleSaveScrap({ ...s, favorite: !s.favorite })}
+                  onClickTag={(tag) => setSelection({ type: 'tag', tagPath: tag })}
+                  onOpenExport={(s) => setExportScrapId(s.id)}
+                />
+              ))}
             </div>
           ) : (
             <div className="space-y-8">
@@ -562,9 +694,11 @@ export default function App() {
                         scrap={scrap}
                         isDemo={isDemo}
                         viewMode={viewMode}
-                        onOpen={(s) => setActiveScrapId(s.id)}
-                        onToggleFavorite={(s) => void handleSaveScrap({ ...s, favorite: !s.favorite })}
-                        onClickTag={(tag) => setSelectedTag(tag)}
+                        onOpen={handleOpenScrap}
+                        onToggleFavorite={(s) =>
+                          void handleSaveScrap({ ...s, favorite: !s.favorite })
+                        }
+                        onClickTag={(tag) => setSelection({ type: 'tag', tagPath: tag })}
                         onOpenExport={(s) => setExportScrapId(s.id)}
                       />
                     ))}
@@ -597,6 +731,7 @@ export default function App() {
           isDemo={isDemo}
           onClose={() => setExportScrapId(null)}
           onNotify={notify}
+          onExported={handleExportedScrap}
         />
       )}
 

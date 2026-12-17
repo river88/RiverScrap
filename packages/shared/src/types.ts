@@ -22,6 +22,12 @@ export interface ScrapFrontmatter {
   author?: string;
   tags: string[];
   favorite: boolean;
+  /** 열람 횟수 (자주 읽어본 문서 분류용) */
+  viewCount?: number;
+  /** 외부 내보내기/공유 횟수 (공유한 문서 분류용) */
+  shareCount?: number;
+  lastViewedAt?: string;
+  lastSharedAt?: string;
   urlHash: string;
   contentHash: string;
   images: ScrapImage[];

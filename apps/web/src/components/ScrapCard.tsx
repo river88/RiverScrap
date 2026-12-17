@@ -1,4 +1,4 @@
-import { Camera, FileText, Globe, Image as ImageIcon, Newspaper, Share2, Star, StickyNote } from 'lucide-react';
+import { Camera, Eye, FileText, Globe, Image as ImageIcon, Newspaper, Share2, Star, StickyNote } from 'lucide-react';
 import type { ScrapItem, SourceType } from '@riverscrap/shared';
 import { DriveImage } from './DriveImage';
 
@@ -92,6 +92,16 @@ export function ScrapCard({
             {scrap.memo && (
               <span className="inline-flex items-center gap-1 text-[11px] text-amber-300/90 ml-1">
                 <StickyNote className="w-3 h-3" /> 메모
+              </span>
+            )}
+            {(scrap.viewCount ?? 0) > 0 && (
+              <span className="inline-flex items-center gap-0.5 text-[11px] text-slate-500 ml-1">
+                <Eye className="w-3 h-3" /> {scrap.viewCount}
+              </span>
+            )}
+            {(scrap.shareCount ?? 0) > 0 && (
+              <span className="inline-flex items-center gap-0.5 text-[11px] text-emerald-400/80 ml-1">
+                <Share2 className="w-3 h-3" /> {scrap.shareCount}
               </span>
             )}
           </div>
@@ -192,6 +202,16 @@ export function ScrapCard({
             )}
             {scrap.tags.length > 3 && (
               <span className="text-[11px] text-slate-500">+{scrap.tags.length - 3}</span>
+            )}
+            {(scrap.viewCount ?? 0) > 0 && (
+              <span className="inline-flex items-center gap-0.5 text-[11px] text-slate-500 ml-1">
+                <Eye className="w-3 h-3" /> {scrap.viewCount}
+              </span>
+            )}
+            {(scrap.shareCount ?? 0) > 0 && (
+              <span className="inline-flex items-center gap-0.5 text-[11px] text-emerald-400/80 ml-0.5">
+                <Share2 className="w-3 h-3" /> {scrap.shareCount}
+              </span>
             )}
           </div>
 

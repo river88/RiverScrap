@@ -22,6 +22,10 @@ export function serializeScrapMarkdown(scrap: ScrapItem): string {
     ...(scrap.author ? { author: scrap.author } : {}),
     tags: normalizeTagList(scrap.tags),
     favorite: Boolean(scrap.favorite),
+    ...(scrap.viewCount && scrap.viewCount > 0 ? { viewCount: scrap.viewCount } : {}),
+    ...(scrap.shareCount && scrap.shareCount > 0 ? { shareCount: scrap.shareCount } : {}),
+    ...(scrap.lastViewedAt ? { lastViewedAt: scrap.lastViewedAt } : {}),
+    ...(scrap.lastSharedAt ? { lastSharedAt: scrap.lastSharedAt } : {}),
     urlHash: scrap.urlHash,
     contentHash: scrap.contentHash,
     images: scrap.images.map((img) => ({
@@ -117,6 +121,18 @@ export function parseScrapMarkdown(
     ...(parsed.author ? { author: String(parsed.author) } : {}),
     tags: Array.isArray(parsed.tags) ? normalizeTagList(parsed.tags.map(String)) : [],
     favorite: Boolean(parsed.favorite),
+    ...(typeof parsed.viewCount === 'number' && parsed.viewCount > 0
+      ? { viewCount: parsed.viewCount }
+      : {}),
+    ...(typeof parsed.shareCount === 'number' && parsed.shareCount > 0
+      ? { shareCount: parsed.shareCount }
+      : {}),
+    ...(typeof parsed.lastViewedAt === 'string' && parsed.lastViewedAt
+      ? { lastViewedAt: parsed.lastViewedAt }
+      : {}),
+    ...(typeof parsed.lastSharedAt === 'string' && parsed.lastSharedAt
+      ? { lastSharedAt: parsed.lastSharedAt }
+      : {}),
     urlHash: String(parsed.urlHash ?? ''),
     contentHash: String(parsed.contentHash ?? ''),
     images,

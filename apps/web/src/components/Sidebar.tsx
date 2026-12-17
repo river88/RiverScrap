@@ -3,19 +3,35 @@ import {
   Bookmark,
   ChevronDown,
   ChevronRight,
+  Clock,
+  Eye,
+  Flame,
   Folder,
   FolderOpen,
   Inbox,
   LogOut,
   RotateCcw,
   Settings2,
+  Share2,
   Star,
   Tag,
   X,
 } from 'lucide-react';
-import type { SourceType, TagTreeNode } from '@riverscrap/shared';
+import {
+  OLD_DOC_BUCKETS,
+  type EngagementFilter,
+  type OldDocBucket,
+  type SourceType,
+  type TagTreeNode,
+} from '@riverscrap/shared';
 
-export type SpecialFolder = 'all' | 'favorites' | 'untagged';
+export type SidebarSelection =
+  | { type: 'all' }
+  | { type: 'favorites' }
+  | { type: 'untagged' }
+  | { type: 'engagement'; filter: EngagementFilter }
+  | { type: 'old'; bucket: OldDocBucket | 'all' }
+  | { type: 'tag'; tagPath: string };
 
 interface SidebarProps {
   isOpen: boolean;
@@ -25,12 +41,12 @@ interface SidebarProps {
   totalCount: number;
   favoriteCount: number;
   untaggedCount: number;
+  engagementCounts: { all: number; frequent: number; shared: number };
+  oldDocStats: { total: number; counts: Record<OldDocBucket, number> };
   tagTree: TagTreeNode[];
-  selectedFolder: SpecialFolder;
-  selectedTag: string | null;
+  selection: SidebarSelection;
   selectedSource: SourceType | 'all';
-  onSelectFolder: (folder: SpecialFolder) => void;
-  onSelectTag: (tagPath: string) => void;
+  onSelect: (selection: SidebarSelection) => void;
   onSelectSource: (source: SourceType | 'all') => void;
   onOpenTagManager: () => void;
   onResetDemo?: () => void;
@@ -54,18 +70,20 @@ export function Sidebar({
   totalCount,
   favoriteCount,
   untaggedCount,
+  engagementCounts,
+  oldDocStats,
   tagTree,
-  selectedFolder,
-  selectedTag,
+  selection,
   selectedSource,
-  onSelectFolder,
-  onSelectTag,
+  onSelect,
   onSelectSource,
   onOpenTagManager,
   onResetDemo,
   onLogout,
 }: SidebarProps) {
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(() => new Set(['개발', '투자', '생활']));
+  const [engagementExpanded, setEngagementExpanded] = useState(true);
+  const [oldDocsExpanded, setOldDocsExpanded] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -88,10 +106,15 @@ export function Sidebar({
     });
   };
 
+  const handleSelect = (next: SidebarSelection) => {
+    onSelect(next);
+    onClose();
+  };
+
   const renderTagNode = (node: TagTreeNode, depth = 0) => {
     const hasChildren = node.children.length > 0;
     const isExpanded = expandedPaths.has(node.fullPath);
-    const isSelected = selectedTag === node.fullPath;
+    const isSelected = selection.type === 'tag' && selection.tagPath === node.fullPath;
 
     return (
       <div key={node.fullPath}>
@@ -102,10 +125,7 @@ export function Sidebar({
               : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
           }`}
           style={{ paddingLeft: `${8 + depth * 14}px` }}
-          onClick={() => {
-            onSelectTag(node.fullPath);
-            onClose();
-          }}
+          onClick={() => handleSelect({ type: 'tag', tagPath: node.fullPath })}
         >
           {hasChildren ? (
             <button
@@ -168,17 +188,14 @@ export function Sidebar({
       </div>
 
       {/* 본문 스크롤 */}
-      <div className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
-        {/* 기본 폴더 */}
+      <div className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+        {/* 기본 & 스마트 분류 */}
         <div className="space-y-1">
           <button
             type="button"
-            onClick={() => {
-              onSelectFolder('all');
-              onClose();
-            }}
+            onClick={() => handleSelect({ type: 'all' })}
             className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors ${
-              !selectedTag && selectedFolder === 'all'
+              selection.type === 'all'
                 ? 'bg-sky-500/20 text-sky-300 font-medium'
                 : 'text-slate-300 hover:bg-slate-800'
             }`}
@@ -190,12 +207,9 @@ export function Sidebar({
 
           <button
             type="button"
-            onClick={() => {
-              onSelectFolder('favorites');
-              onClose();
-            }}
+            onClick={() => handleSelect({ type: 'favorites' })}
             className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors ${
-              !selectedTag && selectedFolder === 'favorites'
+              selection.type === 'favorites'
                 ? 'bg-amber-500/20 text-amber-300 font-medium'
                 : 'text-slate-300 hover:bg-slate-800'
             }`}
@@ -205,14 +219,141 @@ export function Sidebar({
             <span className="text-xs text-slate-500 tabular-nums">{favoriteCount}</span>
           </button>
 
+          {/* 자주 찾는 문서 (폴더형 계층 구조) */}
+          <div>
+            <div
+              onClick={() => handleSelect({ type: 'engagement', filter: 'all' })}
+              className={`group flex items-center gap-1.5 rounded-lg px-2 py-2 text-sm cursor-pointer transition-colors ${
+                selection.type === 'engagement' && selection.filter === 'all'
+                  ? 'bg-orange-500/20 text-orange-300 font-medium'
+                  : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setEngagementExpanded((v) => !v);
+                }}
+                className="p-0.5 text-slate-400 hover:text-white rounded"
+                aria-label="자주 찾는 문서 하위 펼치기"
+              >
+                {engagementExpanded ? (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronRight className="w-3.5 h-3.5" />
+                )}
+              </button>
+              <Flame className="w-4 h-4 shrink-0 text-orange-400" />
+              <span className="flex-1 truncate">자주 찾는 문서</span>
+              <span className="text-xs text-slate-500 tabular-nums">{engagementCounts.all}</span>
+            </div>
+
+            {engagementExpanded && (
+              <div className="mt-0.5 space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() => handleSelect({ type: 'engagement', filter: 'frequent' })}
+                  className={`w-full flex items-center gap-2 pl-8 pr-2 py-1.5 rounded-lg text-xs transition-colors ${
+                    selection.type === 'engagement' && selection.filter === 'frequent'
+                      ? 'bg-orange-500/20 text-orange-300 font-medium'
+                      : 'text-slate-400 hover:bg-slate-800/80 hover:text-white'
+                  }`}
+                >
+                  <Eye className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                  <span className="flex-1 text-left">자주 읽어본 문서</span>
+                  <span className="text-xs text-slate-500 tabular-nums">
+                    {engagementCounts.frequent}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelect({ type: 'engagement', filter: 'shared' })}
+                  className={`w-full flex items-center gap-2 pl-8 pr-2 py-1.5 rounded-lg text-xs transition-colors ${
+                    selection.type === 'engagement' && selection.filter === 'shared'
+                      ? 'bg-orange-500/20 text-orange-300 font-medium'
+                      : 'text-slate-400 hover:bg-slate-800/80 hover:text-white'
+                  }`}
+                >
+                  <Share2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <span className="flex-1 text-left">공유한 문서</span>
+                  <span className="text-xs text-slate-500 tabular-nums">
+                    {engagementCounts.shared}
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* 오래전 문서 (폴더형 계층 구조) */}
+          <div>
+            <div
+              onClick={() => handleSelect({ type: 'old', bucket: 'all' })}
+              className={`group flex items-center gap-1.5 rounded-lg px-2 py-2 text-sm cursor-pointer transition-colors ${
+                selection.type === 'old' && selection.bucket === 'all'
+                  ? 'bg-violet-500/20 text-violet-300 font-medium'
+                  : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setOldDocsExpanded((v) => !v);
+                }}
+                className="p-0.5 text-slate-400 hover:text-white rounded"
+                aria-label="오래전 문서 하위 펼치기"
+              >
+                {oldDocsExpanded ? (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronRight className="w-3.5 h-3.5" />
+                )}
+              </button>
+              <Clock className="w-4 h-4 shrink-0 text-violet-400" />
+              <span className="flex-1 truncate">오래전 문서</span>
+              <span className="text-xs text-slate-500 tabular-nums">{oldDocStats.total}</span>
+            </div>
+
+            {oldDocsExpanded && (
+              <div className="mt-0.5 space-y-0.5">
+                {OLD_DOC_BUCKETS.map((bucket) => {
+                  const isSelected = selection.type === 'old' && selection.bucket === bucket.key;
+                  return (
+                    <button
+                      key={bucket.key}
+                      type="button"
+                      onClick={() => handleSelect({ type: 'old', bucket: bucket.key })}
+                      className={`w-full flex items-center gap-2 pl-8 pr-2 py-1.5 rounded-lg text-xs transition-colors ${
+                        isSelected
+                          ? 'bg-violet-500/20 text-violet-300 font-medium'
+                          : 'text-slate-400 hover:bg-slate-800/80 hover:text-white'
+                      }`}
+                    >
+                      {isSelected ? (
+                        <FolderOpen className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+                      ) : (
+                        <Folder className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                      )}
+                      <span className="flex-1 text-left">
+                        {bucket.label}{' '}
+                        <span className="text-[10px] text-slate-500">({bucket.description})</span>
+                      </span>
+                      <span className="text-xs text-slate-500 tabular-nums">
+                        {oldDocStats.counts[bucket.key]}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
           <button
             type="button"
-            onClick={() => {
-              onSelectFolder('untagged');
-              onClose();
-            }}
+            onClick={() => handleSelect({ type: 'untagged' })}
             className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors ${
-              !selectedTag && selectedFolder === 'untagged'
+              selection.type === 'untagged'
                 ? 'bg-slate-700 text-white font-medium'
                 : 'text-slate-300 hover:bg-slate-800'
             }`}
@@ -305,10 +446,8 @@ export function Sidebar({
 
   return (
     <>
-      {/* 데스크톱 고정 사이드바 */}
       <aside className="hidden lg:block shrink-0 h-dvh sticky top-0">{content}</aside>
 
-      {/* 모바일 드로어 사이드바 */}
       {isOpen && (
         <div className="fixed inset-0 z-40 lg:hidden flex">
           <div

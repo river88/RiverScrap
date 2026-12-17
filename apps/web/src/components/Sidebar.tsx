@@ -285,70 +285,6 @@ export function Sidebar({
             )}
           </div>
 
-          {/* 오래전 문서 (폴더형 계층 구조) */}
-          <div>
-            <div
-              onClick={() => handleSelect({ type: 'old', bucket: 'all' })}
-              className={`group flex items-center gap-1.5 rounded-lg px-2 py-2 text-sm cursor-pointer transition-colors ${
-                selection.type === 'old' && selection.bucket === 'all'
-                  ? 'bg-violet-500/20 text-violet-300 font-medium'
-                  : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-              }`}
-            >
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setOldDocsExpanded((v) => !v);
-                }}
-                className="p-0.5 text-slate-400 hover:text-white rounded"
-                aria-label="오래전 문서 하위 펼치기"
-              >
-                {oldDocsExpanded ? (
-                  <ChevronDown className="w-3.5 h-3.5" />
-                ) : (
-                  <ChevronRight className="w-3.5 h-3.5" />
-                )}
-              </button>
-              <Clock className="w-4 h-4 shrink-0 text-violet-400" />
-              <span className="flex-1 truncate">오래전 문서</span>
-              <span className="text-xs text-slate-500 tabular-nums">{oldDocStats.total}</span>
-            </div>
-
-            {oldDocsExpanded && (
-              <div className="mt-0.5 space-y-0.5">
-                {OLD_DOC_BUCKETS.map((bucket) => {
-                  const isSelected = selection.type === 'old' && selection.bucket === bucket.key;
-                  return (
-                    <button
-                      key={bucket.key}
-                      type="button"
-                      onClick={() => handleSelect({ type: 'old', bucket: bucket.key })}
-                      className={`w-full flex items-center gap-2 pl-8 pr-2 py-1.5 rounded-lg text-xs transition-colors ${
-                        isSelected
-                          ? 'bg-violet-500/20 text-violet-300 font-medium'
-                          : 'text-slate-400 hover:bg-slate-800/80 hover:text-white'
-                      }`}
-                    >
-                      {isSelected ? (
-                        <FolderOpen className="w-3.5 h-3.5 text-violet-400 shrink-0" />
-                      ) : (
-                        <Folder className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                      )}
-                      <span className="flex-1 text-left">
-                        {bucket.label}{' '}
-                        <span className="text-[10px] text-slate-500">({bucket.description})</span>
-                      </span>
-                      <span className="text-xs text-slate-500 tabular-nums">
-                        {oldDocStats.counts[bucket.key]}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
           <button
             type="button"
             onClick={() => handleSelect({ type: 'untagged' })}
@@ -417,6 +353,70 @@ export function Sidebar({
               </button>
             ))}
           </div>
+        </div>
+
+        {/* 오래전 문서 (제일 아래 회고 아카이브) */}
+        <div className="pt-2 border-t border-slate-800/80">
+          <div
+            onClick={() => handleSelect({ type: 'old', bucket: 'all' })}
+            className={`group flex items-center gap-1.5 rounded-lg px-2 py-2 text-sm cursor-pointer transition-colors ${
+              selection.type === 'old' && selection.bucket === 'all'
+                ? 'bg-violet-500/20 text-violet-300 font-medium'
+                : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setOldDocsExpanded((v) => !v);
+              }}
+              className="p-0.5 text-slate-400 hover:text-white rounded"
+              aria-label="오래전 문서 하위 펼치기"
+            >
+              {oldDocsExpanded ? (
+                <ChevronDown className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5" />
+              )}
+            </button>
+            <Clock className="w-4 h-4 shrink-0 text-violet-400" />
+            <span className="flex-1 truncate">오래전 문서</span>
+            <span className="text-xs text-slate-500 tabular-nums">{oldDocStats.total}</span>
+          </div>
+
+          {oldDocsExpanded && (
+            <div className="mt-0.5 space-y-0.5">
+              {OLD_DOC_BUCKETS.map((bucket) => {
+                const isSelected = selection.type === 'old' && selection.bucket === bucket.key;
+                return (
+                  <button
+                    key={bucket.key}
+                    type="button"
+                    onClick={() => handleSelect({ type: 'old', bucket: bucket.key })}
+                    className={`w-full flex items-center gap-2 pl-8 pr-2 py-1.5 rounded-lg text-xs transition-colors ${
+                      isSelected
+                        ? 'bg-violet-500/20 text-violet-300 font-medium'
+                        : 'text-slate-400 hover:bg-slate-800/80 hover:text-white'
+                    }`}
+                  >
+                    {isSelected ? (
+                      <FolderOpen className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+                    ) : (
+                      <Folder className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    )}
+                    <span className="flex-1 text-left">
+                      {bucket.label}{' '}
+                      <span className="text-[10px] text-slate-500">({bucket.description})</span>
+                    </span>
+                    <span className="text-xs text-slate-500 tabular-nums">
+                      {oldDocStats.counts[bucket.key]}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 

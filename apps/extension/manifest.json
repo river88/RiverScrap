@@ -1,0 +1,62 @@
+{
+  "manifest_version": 3,
+  "name": "RiverScrap",
+  "version": "0.1.0",
+  "description": "페이스북, 뉴스, 웹페이지의 텍스트와 이미지를 원클릭으로 스크랩해 Google Drive에 영구 저장합니다.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "RiverScrap",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "storage",
+    "activeTab",
+    "contextMenus",
+    "scripting",
+    "tabs"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "commands": {
+    "start-picker": {
+      "suggested_key": {
+        "default": "Alt+S"
+      },
+      "description": "게시물 · 요소 원클릭 선택 모드 시작"
+    },
+    "start-capture": {
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
+      "description": "화면 영역 캡처 모드 시작"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://*.vercel.app/*",
+        "http://localhost:5173/*"
+      ],
+      "js": ["auth-handoff.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

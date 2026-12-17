@@ -69,7 +69,15 @@ export default function App() {
   const [customStartDate, setCustomStartDate] = useState('');
   const [customEndDate, setCustomEndDate] = useState('');
   const [showDateBar, setShowDateBar] = useState(false);
-  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>(() => {
+    const saved = localStorage.getItem('riverscrap_view_mode');
+    return saved === 'grid' || saved === 'list' ? saved : 'list';
+  });
+
+  const handleChangeViewMode = (mode: 'grid' | 'list') => {
+    setViewMode(mode);
+    localStorage.setItem('riverscrap_view_mode', mode);
+  };
 
   // 모달 상태
   const [activeScrapId, setActiveScrapId] = useState<string | null>(null);
@@ -405,26 +413,26 @@ export default function App() {
               <span className="hidden sm:inline">날짜</span>
             </button>
 
-            <div className="hidden sm:flex items-center bg-slate-900 border border-slate-800 rounded-xl p-0.5">
+            <div className="flex items-center bg-slate-900 border border-slate-800 rounded-xl p-0.5">
               <button
                 type="button"
-                onClick={() => setViewMode('grid')}
-                className={`p-1.5 rounded-lg ${
-                  viewMode === 'grid' ? 'bg-slate-800 text-white' : 'text-slate-500 hover:text-white'
-                }`}
-                title="카드 뷰"
-              >
-                <LayoutGrid className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('list')}
+                onClick={() => handleChangeViewMode('list')}
                 className={`p-1.5 rounded-lg ${
                   viewMode === 'list' ? 'bg-slate-800 text-white' : 'text-slate-500 hover:text-white'
                 }`}
                 title="리스트 뷰"
               >
                 <List className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleChangeViewMode('grid')}
+                className={`p-1.5 rounded-lg ${
+                  viewMode === 'grid' ? 'bg-slate-800 text-white' : 'text-slate-500 hover:text-white'
+                }`}
+                title="카드 뷰"
+              >
+                <LayoutGrid className="w-4 h-4" />
               </button>
             </div>
 

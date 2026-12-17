@@ -1,0 +1,117 @@
+import { describe, expect, it } from 'vitest';
+import { GoogleDriveClient } from '../drive-client';
+import type { ScrapItem } from '../types';
+
+function jsonResponse(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+describe('GoogleDriveClient', () => {
+  it('deduplicates concurrent folder creation calls', async () => {
+    let createCalls = 0;
+    let folderSeq = 1;
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+
+      if (method === 'GET' && url.includes('/drive/v3/files?')) {
+        return jsonResponse({ files: [] });
+      }
+      if (method === 'POST' && url.includes('/drive/v3/files?fields=id')) {
+        createCalls += 1;
+        return jsonResponse({ id: `folder-${folderSeq++}` });
+      }
+      throw new Error(`Unexpected call: ${method} ${url}`);
+    };
+
+    const client = new GoogleDriveClient({
+      getAccessToken: async () => 'test-token',
+      fetchImpl: mockFetch,
+    });
+
+    // 이미지 3장 동시 업로드 상황을 시뮬레이션
+    const [r1, r2, r3] = await Promise.all([
+      client.ensureMonthFolders('2026-12'),
+      client.ensureMonthFolders('2026-12'),
+      client.ensureMonthFolders('2026-12'),
+    ]);
+
+    expect(r1).toEqual(r2);
+    expect(r2).toEqual(r3);
+    // RiverScrap, 2026-12, images 딱 3번만 생성되어야 함 (9번이 아님!)
+    expect(createCalls).toBe(3);
+  });
+
+  it('detects exactMatch and urlMatches via appProperties query', async () => {
+    const mockFetch: typeof fetch = async () =>
+      jsonResponse({
+        files: [
+          {
+            id: 'drive-1',
+            name: '20261217_100000_news_기사.md',
+            modifiedTime: '2026-12-17T01:00:00.000Z',
+            appProperties: {
+              rsType: 'scrap',
+              rsId: 'scrap-1',
+              urlHash: 'url-aaa',
+              contentHash: 'content-bbb',
+            },
+          },
+          {
+            id: 'drive-2',
+            name: '20261217_090000_news_기사.md',
+            modifiedTime: '2026-12-17T00:00:00.000Z',
+            appProperties: {
+              rsType: 'scrap',
+              rsId: 'scrap-2',
+              urlHash: 'url-aaa',
+              contentHash: 'content-other',
+            },
+          },
+        ],
+      });
+
+    const client = new GoogleDriveClient({
+      getAccessToken: async () => 'test-token',
+      fetchImpl: mockFetch,
+    });
+
+    const result = await client.checkDuplicates('url-aaa', 'content-bbb');
+    expect(result.exactMatch?.driveFileId).toBe('drive-1');
+    expect(result.urlMatches).toHaveLength(2);
+  });
+
+  it('trashes both markdown file and all attached images safely', async () => {
+    const trashedIds: string[] = [];
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (init?.method === 'PATCH') {
+        const match = url.match(/\/files\/([^?]+)/);
+        if (match) trashedIds.push(match[1]);
+        return jsonResponse({ id: match?.[1] });
+      }
+      throw new Error(`Unexpected call: ${init?.method} ${url}`);
+    };
+
+    const client = new GoogleDriveClient({
+      getAccessToken: async () => 'test-token',
+      fetchImpl: mockFetch,
+    });
+
+    const scrap: Pick<ScrapItem, 'driveFileId' | 'images'> = {
+      driveFileId: 'md-file-1',
+      images: [
+        { filename: '1.webp', driveFileId: 'img-file-1' },
+        { filename: '2.webp', driveFileId: 'img-file-2' },
+      ],
+    };
+
+    await client.trashScrapWithImages(scrap);
+    expect(trashedIds.sort()).toEqual(['img-file-1', 'img-file-2', 'md-file-1']);
+  });
+});

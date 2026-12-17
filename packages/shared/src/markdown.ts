@@ -1,0 +1,128 @@
+import YAML from 'yaml';
+import type { ScrapFrontmatter, ScrapImage, ScrapItem, SourceType } from './types';
+import { normalizeTagList } from './tags';
+
+const MEMO_MARKER = '<!-- riverscrap:memo -->';
+const IMAGES_MARKER = '<!-- riverscrap:images -->';
+
+const VALID_SOURCE_TYPES = new Set<SourceType>(['facebook', 'news', 'web', 'image', 'capture']);
+
+/**
+ * ScrapItem을 Google Drive에 저장할 사람이 읽기 쉬운 Markdown(.md) 문자열로 직렬화합니다.
+ */
+export function serializeScrapMarkdown(scrap: ScrapItem): string {
+  const frontmatter: ScrapFrontmatter = {
+    id: scrap.id,
+    title: scrap.title,
+    createdAt: scrap.createdAt,
+    updatedAt: scrap.updatedAt,
+    sourceUrl: scrap.sourceUrl,
+    normalizedUrl: scrap.normalizedUrl,
+    sourceType: scrap.sourceType,
+    ...(scrap.author ? { author: scrap.author } : {}),
+    tags: normalizeTagList(scrap.tags),
+    favorite: Boolean(scrap.favorite),
+    urlHash: scrap.urlHash,
+    contentHash: scrap.contentHash,
+    images: scrap.images.map((img) => ({
+      filename: img.filename,
+      driveFileId: img.driveFileId,
+      ...(img.width !== undefined ? { width: img.width } : {}),
+      ...(img.height !== undefined ? { height: img.height } : {}),
+      ...(img.mimeType ? { mimeType: img.mimeType } : {}),
+      ...(img.sizeBytes !== undefined ? { sizeBytes: img.sizeBytes } : {}),
+    })),
+  };
+
+  const yamlText = YAML.stringify(frontmatter, { lineWidth: 0 }).trimEnd();
+  const sections: string[] = [`---\n${yamlText}\n---`];
+
+  const body = scrap.content.trim();
+  if (body) {
+    sections.push(body);
+  }
+
+  const memo = scrap.memo.trim();
+  if (memo) {
+    sections.push(`${MEMO_MARKER}\n## 메모\n\n${memo}`);
+  }
+
+  if (scrap.images.length > 0) {
+    const imageLines = scrap.images.map(
+      (img, idx) => `![image ${idx + 1}](./images/${encodeURI(img.filename)})`,
+    );
+    sections.push(`${IMAGES_MARKER}\n## 이미지\n\n${imageLines.join('\n\n')}`);
+  }
+
+  return `${sections.join('\n\n')}\n`;
+}
+
+/**
+ * Google Drive에서 읽어온 Markdown(.md) 문자열을 ScrapItem 객체로 파싱합니다.
+ */
+export function parseScrapMarkdown(
+  markdown: string,
+  meta?: { driveFileId?: string; driveModifiedTime?: string },
+): ScrapItem {
+  const normalized = markdown.replace(/\r\n/g, '\n');
+  const fmMatch = normalized.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
+
+  if (!fmMatch) {
+    throw new Error('Invalid RiverScrap markdown: missing YAML frontmatter');
+  }
+
+  const rawYaml = fmMatch[1];
+  const rest = fmMatch[2].trim();
+
+  const parsed = (YAML.parse(rawYaml) ?? {}) as Partial<ScrapFrontmatter>;
+  const sourceType: SourceType =
+    parsed.sourceType && VALID_SOURCE_TYPES.has(parsed.sourceType) ? parsed.sourceType : 'web';
+
+  const images: ScrapImage[] = Array.isArray(parsed.images)
+    ? parsed.images
+        .filter((img): img is ScrapImage => Boolean(img && img.filename && img.driveFileId))
+        .map((img) => ({
+          filename: String(img.filename),
+          driveFileId: String(img.driveFileId),
+          ...(typeof img.width === 'number' ? { width: img.width } : {}),
+          ...(typeof img.height === 'number' ? { height: img.height } : {}),
+          ...(typeof img.mimeType === 'string' ? { mimeType: img.mimeType } : {}),
+          ...(typeof img.sizeBytes === 'number' ? { sizeBytes: img.sizeBytes } : {}),
+        }))
+    : [];
+
+  // 이미지 섹션 마커 이후는 Drive 직접 열람용 표시 영역이므로 파싱 시 제외
+  const imagesIdx = rest.indexOf(IMAGES_MARKER);
+  const beforeImages = (imagesIdx >= 0 ? rest.slice(0, imagesIdx) : rest).trim();
+
+  // 메모 섹션 마커 기준으로 본문과 개인 메모를 정확히 분리
+  let content = beforeImages;
+  let memo = '';
+
+  const memoIdx = beforeImages.indexOf(MEMO_MARKER);
+  if (memoIdx >= 0) {
+    content = beforeImages.slice(0, memoIdx).trim();
+    const rawMemoSection = beforeImages.slice(memoIdx + MEMO_MARKER.length).trim();
+    memo = rawMemoSection.replace(/^##\s*메모\s*\n+/, '').trim();
+  }
+
+  return {
+    id: String(parsed.id ?? ''),
+    title: String(parsed.title ?? ''),
+    createdAt: String(parsed.createdAt ?? ''),
+    updatedAt: String(parsed.updatedAt ?? parsed.createdAt ?? ''),
+    sourceUrl: String(parsed.sourceUrl ?? ''),
+    normalizedUrl: String(parsed.normalizedUrl ?? parsed.sourceUrl ?? ''),
+    sourceType,
+    ...(parsed.author ? { author: String(parsed.author) } : {}),
+    tags: Array.isArray(parsed.tags) ? normalizeTagList(parsed.tags.map(String)) : [],
+    favorite: Boolean(parsed.favorite),
+    urlHash: String(parsed.urlHash ?? ''),
+    contentHash: String(parsed.contentHash ?? ''),
+    images,
+    content,
+    memo,
+    ...(meta?.driveFileId ? { driveFileId: meta.driveFileId } : {}),
+    ...(meta?.driveModifiedTime ? { driveModifiedTime: meta.driveModifiedTime } : {}),
+  };
+}

@@ -1,80 +1,628 @@
-import { useEffect, useState } from 'react';
-import { APP_NAME, APP_VERSION } from '@riverscrap/shared';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Calendar,
+  LayoutGrid,
+  List,
+  Menu,
+  RefreshCw,
+  Search,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import {
+  buildTagTree,
+  deleteTagInList,
+  matchesTagFilter,
+  mergeTagsInList,
+  renameTagInList,
+  type ScrapItem,
+  type SourceType,
+} from '@riverscrap/shared';
+import { clearSession, getStoredSession, type AuthSession } from './auth/oauth';
+import { AuthCallbackView } from './components/AuthCallbackView';
+import { ExportModal } from './components/ExportModal';
+import { LoginView } from './components/LoginView';
+import { ScrapCard } from './components/ScrapCard';
+import { ScrapDetailModal } from './components/ScrapDetailModal';
+import { Sidebar, type SpecialFolder } from './components/Sidebar';
+import { TagManagerModal } from './components/TagManagerModal';
+import { clearAllCache, getAllCachedScraps } from './sync/db';
+import { loadDemoScraps, resetDemoScraps, saveDemoScraps } from './sync/demo-data';
+import { deleteDriveScrap, syncWithGoogleDrive, updateDriveScrap } from './sync/sync-engine';
 
-interface HealthResponse {
-  ok: boolean;
-  service: string;
-  timestamp: string;
-  env: {
-    googleClientId: boolean;
-    googleClientSecret: boolean;
-    allowedEmail: boolean;
-  };
+type DatePreset = 'all' | 'today' | '7d' | '30d' | 'custom';
+
+function formatKoreanDateHeading(ymd: string): string {
+  const [y, m, d] = ymd.split('-');
+  if (!y || !m || !d) return ymd;
+  return `${y}년 ${Number(m)}월 ${Number(d)}일`;
+}
+
+function getLocalYmd(date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
 export default function App() {
-  const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [apiState, setApiState] = useState<'loading' | 'ok' | 'offline'>('loading');
+  const pathname = typeof window !== 'undefined' ? window.location.pathname : '/';
+  const [authRoute, setAuthRoute] = useState<'none' | 'callback' | 'extension-start'>(() => {
+    if (pathname === '/auth/callback') return 'callback';
+    if (pathname === '/auth/extension') return 'extension-start';
+    return 'none';
+  });
 
-  useEffect(() => {
-    fetch('/api/health')
-      .then(async (res) => {
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        const data = (await res.json()) as HealthResponse;
-        setHealth(data);
-        setApiState('ok');
-      })
-      .catch(() => {
-        setApiState('offline');
-      });
+  const [session, setSession] = useState<AuthSession | null>(() => getStoredSession());
+  const [isDemo, setIsDemo] = useState<boolean>(() => localStorage.getItem('riverscrap_demo_mode') === '1');
+  const [loginError, setLoginError] = useState<string | null>(null);
+
+  const [scraps, setScraps] = useState<ScrapItem[]>([]);
+  const [syncing, setSyncing] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  // 필터 및 뷰 상태
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [selectedFolder, setSelectedFolder] = useState<SpecialFolder>('all');
+  const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const [selectedSource, setSelectedSource] = useState<SourceType | 'all'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [datePreset, setDatePreset] = useState<DatePreset>('all');
+  const [customStartDate, setCustomStartDate] = useState('');
+  const [customEndDate, setCustomEndDate] = useState('');
+  const [showDateBar, setShowDateBar] = useState(false);
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+
+  // 모달 상태
+  const [activeScrapId, setActiveScrapId] = useState<string | null>(null);
+  const [exportScrapId, setExportScrapId] = useState<string | null>(null);
+  const [tagManagerOpen, setTagManagerOpen] = useState(false);
+
+  const notify = useCallback((message: string) => {
+    setToast(message);
+    setTimeout(() => {
+      setToast((prev) => (prev === message ? null : prev));
+    }, 3000);
   }, []);
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  // 데이터 로드 및 동기화
+  const runSync = useCallback(
+    async (forceFull = false) => {
+      if (isDemo) {
+        setScraps(loadDemoScraps());
+        return;
+      }
+      if (!session) return;
+
+      setSyncing(true);
+      try {
+        const cached = await getAllCachedScraps();
+        if (cached.length > 0 && scraps.length === 0) {
+          setScraps(cached);
+        }
+        const synced = await syncWithGoogleDrive(forceFull);
+        setScraps(synced);
+        if (forceFull) notify('Google Drive 전체 동기화를 완료했습니다.');
+      } catch (err) {
+        notify(err instanceof Error ? err.message : '동기화에 실패했습니다.');
+      } finally {
+        setSyncing(false);
+      }
+    },
+    [isDemo, session, notify, scraps.length],
+  );
+
+  useEffect(() => {
+    if (authRoute !== 'none') return;
+    if (isDemo) {
+      setScraps(loadDemoScraps());
+    } else if (session) {
+      void runSync(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isDemo, session, authRoute]);
+
+  const handleSaveScrap = async (updated: ScrapItem) => {
+    if (isDemo) {
+      const next = scraps.map((s) => (s.id === updated.id ? updated : s));
+      setScraps(next);
+      saveDemoScraps(next);
+      notify('변경 사항을 저장했습니다.');
+      return;
+    }
+
+    const saved = await updateDriveScrap(updated);
+    setScraps((prev) => prev.map((s) => (s.id === saved.id ? saved : s)));
+    notify('Google Drive에 저장했습니다.');
+  };
+
+  const handleDeleteScrap = async (target: ScrapItem) => {
+    if (isDemo) {
+      const next = scraps.filter((s) => s.id !== target.id);
+      setScraps(next);
+      saveDemoScraps(next);
+      notify('스크랩을 삭제했습니다.');
+      return;
+    }
+
+    await deleteDriveScrap(target);
+    setScraps((prev) => prev.filter((s) => s.id !== target.id));
+    notify('스크랩과 이미지를 Google Drive 휴지통으로 이동했습니다.');
+  };
+
+  const handleBulkTagUpdate = async (
+    transformer: (tags: string[]) => { tags: string[]; changed: boolean },
+    successMessage: string,
+  ) => {
+    const nextList: ScrapItem[] = [];
+    const changedItems: ScrapItem[] = [];
+
+    for (const item of scraps) {
+      const { tags, changed } = transformer(item.tags);
+      if (changed) {
+        const updated = { ...item, tags, updatedAt: new Date().toISOString() };
+        nextList.push(updated);
+        changedItems.push(updated);
+      } else {
+        nextList.push(item);
+      }
+    }
+
+    if (changedItems.length === 0) return;
+
+    if (isDemo) {
+      setScraps(nextList);
+      saveDemoScraps(nextList);
+      notify(`${successMessage} (${changedItems.length}건 반영)`);
+      return;
+    }
+
+    setSyncing(true);
+    try {
+      for (const item of changedItems) {
+        await updateDriveScrap(item);
+      }
+      setScraps(nextList);
+      notify(`${successMessage} (${changedItems.length}건 Google Drive 반영)`);
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  // 태그 트리 및 전체 고유 태그 목록
+  const tagTree = useMemo(() => buildTagTree(scraps), [scraps]);
+  const allTags = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of scraps) {
+      for (const t of s.tags) set.add(t);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'ko'));
+  }, [scraps]);
+
+  const favoriteCount = useMemo(() => scraps.filter((s) => s.favorite).length, [scraps]);
+  const untaggedCount = useMemo(() => scraps.filter((s) => s.tags.length === 0).length, [scraps]);
+
+  // 필터링된 스크랩 목록
+  const filteredScraps = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const todayYmd = getLocalYmd();
+    const d7 = new Date();
+    d7.setDate(d7.getDate() - 7);
+    const d7Ymd = getLocalYmd(d7);
+    const d30 = new Date();
+    d30.setDate(d30.getDate() - 30);
+    const d30Ymd = getLocalYmd(d30);
+
+    return scraps.filter((item) => {
+      if (selectedTag) {
+        if (!matchesTagFilter(item.tags, selectedTag)) return false;
+      } else if (selectedFolder === 'favorites' && !item.favorite) {
+        return false;
+      } else if (selectedFolder === 'untagged' && item.tags.length > 0) {
+        return false;
+      }
+
+      if (selectedSource !== 'all' && item.sourceType !== selectedSource) {
+        return false;
+      }
+
+      const itemYmd = item.createdAt.slice(0, 10);
+      if (datePreset === 'today' && itemYmd !== todayYmd) return false;
+      if (datePreset === '7d' && itemYmd < d7Ymd) return false;
+      if (datePreset === '30d' && itemYmd < d30Ymd) return false;
+      if (datePreset === 'custom') {
+        if (customStartDate && itemYmd < customStartDate) return false;
+        if (customEndDate && itemYmd > customEndDate) return false;
+      }
+
+      if (q) {
+        const haystack = [
+          item.title,
+          item.content,
+          item.memo,
+          item.author ?? '',
+          item.sourceUrl,
+          ...item.tags,
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+
+      return true;
+    });
+  }, [
+    scraps,
+    selectedTag,
+    selectedFolder,
+    selectedSource,
+    searchQuery,
+    datePreset,
+    customStartDate,
+    customEndDate,
+  ]);
+
+  // 날짜별 타임라인 그룹핑
+  const groupedByDate = useMemo(() => {
+    const map = new Map<string, ScrapItem[]>();
+    for (const item of filteredScraps) {
+      const ymd = item.createdAt.slice(0, 10) || '날짜 미상';
+      const list = map.get(ymd) ?? [];
+      list.push(item);
+      map.set(ymd, list);
+    }
+    return Array.from(map.entries()).sort(([a], [b]) => b.localeCompare(a));
+  }, [filteredScraps]);
+
+  const activeScrap = useMemo(
+    () => scraps.find((s) => s.id === activeScrapId) ?? null,
+    [scraps, activeScrapId],
+  );
+  const exportScrap = useMemo(
+    () => scraps.find((s) => s.id === exportScrapId) ?? null,
+    [scraps, exportScrapId],
+  );
+
+  // OAuth 콜백 라우트 처리
+  if (authRoute !== 'none') {
+    return (
+      <AuthCallbackView
+        mode={authRoute}
+        onSuccess={(newSession) => {
+          localStorage.removeItem('riverscrap_demo_mode');
+          setIsDemo(false);
+          setSession(newSession);
+          setAuthRoute('none');
+        }}
+        onBackToLogin={(err) => {
+          setLoginError(err);
+          setAuthRoute('none');
+        }}
+      />
+    );
+  }
+
+  // 비로그인 상태
+  if (!session && !isDemo) {
+    return (
+      <LoginView
+        errorMessage={loginError}
+        onStartDemo={() => {
+          localStorage.setItem('riverscrap_demo_mode', '1');
+          setIsDemo(true);
+        }}
+      />
+    );
+  }
+
+  const currentHeading = selectedTag
+    ? `#${selectedTag}`
+    : selectedFolder === 'favorites'
+      ? '즐겨찾기'
+      : selectedFolder === 'untagged'
+        ? '미분류 (태그 없음)'
+        : '전체 스크랩';
 
   return (
-    <main className="card">
-      <div className="badge">
-        <span>●</span>
-        <span>v{APP_VERSION} · Vercel 연결 확인</span>
+    <div className="min-h-dvh bg-slate-950 text-slate-100 flex">
+      <Sidebar
+        isOpen={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
+        isDemo={isDemo}
+        userEmail={session?.email ?? ''}
+        totalCount={scraps.length}
+        favoriteCount={favoriteCount}
+        untaggedCount={untaggedCount}
+        tagTree={tagTree}
+        selectedFolder={selectedFolder}
+        selectedTag={selectedTag}
+        selectedSource={selectedSource}
+        onSelectFolder={(folder) => {
+          setSelectedTag(null);
+          setSelectedFolder(folder);
+        }}
+        onSelectTag={(tag) => setSelectedTag(tag)}
+        onSelectSource={(source) => setSelectedSource(source)}
+        onOpenTagManager={() => setTagManagerOpen(true)}
+        onResetDemo={() => {
+          const fresh = resetDemoScraps();
+          setScraps(fresh);
+          notify('데모 샘플 데이터를 초기화했습니다.');
+        }}
+        onLogout={async () => {
+          localStorage.removeItem('riverscrap_demo_mode');
+          clearSession();
+          await clearAllCache();
+          setIsDemo(false);
+          setSession(null);
+          setScraps([]);
+        }}
+      />
+
+      {/* 메인 영역 */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* 상단 검색 & 필터 헤더 */}
+        <header className="sticky top-0 z-30 bg-slate-950/90 backdrop-blur-md border-b border-slate-800/90 px-4 sm:px-6 py-3 pt-safe space-y-3">
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              className="lg:hidden p-2 -ml-1 rounded-xl text-slate-300 hover:bg-slate-800"
+              aria-label="메뉴 열기"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+
+            <div className="relative flex-1 max-w-xl">
+              <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="제목, 본문, 메모, 태그, 출처 검색..."
+                className="w-full pl-10 pr-8 py-2 rounded-xl bg-slate-900 border border-slate-800 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-500"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowDateBar((v) => !v)}
+              className={`p-2 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+                showDateBar || datePreset !== 'all'
+                  ? 'bg-sky-500/20 border-sky-500/40 text-sky-300'
+                  : 'bg-slate-900 border-slate-800 text-slate-300 hover:text-white'
+              }`}
+              title="날짜 필터"
+            >
+              <Calendar className="w-4 h-4" />
+              <span className="hidden sm:inline">날짜</span>
+            </button>
+
+            <div className="hidden sm:flex items-center bg-slate-900 border border-slate-800 rounded-xl p-0.5">
+              <button
+                type="button"
+                onClick={() => setViewMode('grid')}
+                className={`p-1.5 rounded-lg ${
+                  viewMode === 'grid' ? 'bg-slate-800 text-white' : 'text-slate-500 hover:text-white'
+                }`}
+                title="카드 뷰"
+              >
+                <LayoutGrid className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('list')}
+                className={`p-1.5 rounded-lg ${
+                  viewMode === 'list' ? 'bg-slate-800 text-white' : 'text-slate-500 hover:text-white'
+                }`}
+                title="리스트 뷰"
+              >
+                <List className="w-4 h-4" />
+              </button>
+            </div>
+
+            {!isDemo && (
+              <button
+                type="button"
+                disabled={syncing}
+                onClick={() => void runSync(true)}
+                className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-sky-400"
+                title="Google Drive 동기화"
+              >
+                <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin text-sky-400' : ''}`} />
+              </button>
+            )}
+          </div>
+
+          {/* 날짜 필터 바 */}
+          {showDateBar && (
+            <div className="flex items-center gap-2 flex-wrap text-xs pt-1">
+              {(
+                [
+                  ['all', '전체 기간'],
+                  ['today', '오늘'],
+                  ['7d', '최근 7일'],
+                  ['30d', '최근 30일'],
+                  ['custom', '직접 선택'],
+                ] as const
+              ).map(([preset, label]) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setDatePreset(preset)}
+                  className={`px-3 py-1.5 rounded-full transition-colors ${
+                    datePreset === preset
+                      ? 'bg-sky-500 text-white font-medium'
+                      : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+
+              {datePreset === 'custom' && (
+                <div className="flex items-center gap-1.5 ml-1">
+                  <input
+                    type="date"
+                    value={customStartDate}
+                    onChange={(e) => setCustomStartDate(e.target.value)}
+                    className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 text-xs"
+                  />
+                  <span className="text-slate-500">~</span>
+                  <input
+                    type="date"
+                    value={customEndDate}
+                    onChange={(e) => setCustomEndDate(e.target.value)}
+                    className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 text-xs"
+                  />
+                </div>
+              )}
+            </div>
+          )}
+        </header>
+
+        {/* 데모 배너 */}
+        {isDemo && (
+          <div className="bg-emerald-500/10 border-b border-emerald-500/20 px-4 sm:px-6 py-2 text-xs text-emerald-200 flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              로컬 데모 모드입니다. 폴더형 태그, 편집, PNG/PDF 내보내기 기능을 자유롭게 테스트해 보세요!
+            </span>
+          </div>
+        )}
+
+        {/* 본문 타임라인 */}
+        <main className="flex-1 px-4 sm:px-6 py-6 max-w-6xl w-full mx-auto pb-safe">
+          <div className="flex items-center justify-between mb-5">
+            <div>
+              <h2 className="text-lg font-bold text-white">{currentHeading}</h2>
+              <p className="text-xs text-slate-500 mt-0.5">{filteredScraps.length}개의 스크랩</p>
+            </div>
+            {(selectedTag || selectedSource !== 'all' || datePreset !== 'all' || searchQuery) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedTag(null);
+                  setSelectedFolder('all');
+                  setSelectedSource('all');
+                  setDatePreset('all');
+                  setSearchQuery('');
+                }}
+                className="text-xs text-sky-400 hover:underline"
+              >
+                필터 초기화
+              </button>
+            )}
+          </div>
+
+          {groupedByDate.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-800 py-16 px-4 text-center space-y-2">
+              <p className="text-sm font-medium text-slate-300">조건에 맞는 스크랩이 없습니다.</p>
+              <p className="text-xs text-slate-500">
+                검색어나 날짜·태그 필터를 조정하거나 크롬/웨일 확장에서 새 글을 스크랩해 보세요.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-8">
+              {groupedByDate.map(([ymd, items]) => (
+                <section key={ymd} className="space-y-3">
+                  <div className="flex items-center gap-3">
+                    <h3 className="text-xs font-semibold text-slate-400 tracking-wide">
+                      {formatKoreanDateHeading(ymd)}
+                    </h3>
+                    <div className="h-px flex-1 bg-slate-800/80" />
+                    <span className="text-[11px] text-slate-600">{items.length}건</span>
+                  </div>
+
+                  <div
+                    className={
+                      viewMode === 'grid'
+                        ? 'grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4'
+                        : 'space-y-2.5'
+                    }
+                  >
+                    {items.map((scrap) => (
+                      <ScrapCard
+                        key={scrap.id}
+                        scrap={scrap}
+                        isDemo={isDemo}
+                        viewMode={viewMode}
+                        onOpen={(s) => setActiveScrapId(s.id)}
+                        onToggleFavorite={(s) => void handleSaveScrap({ ...s, favorite: !s.favorite })}
+                        onClickTag={(tag) => setSelectedTag(tag)}
+                        onOpenExport={(s) => setExportScrapId(s.id)}
+                      />
+                    ))}
+                  </div>
+                </section>
+              ))}
+            </div>
+          )}
+        </main>
       </div>
 
-      <h1>{APP_NAME}</h1>
-      <p className="subtitle">
-        Chrome · Naver Whale 웹 스크랩 &amp; Google Drive 개인 보관함
-      </p>
+      {/* 상세 보기 & 편집 모달 */}
+      {activeScrap && (
+        <ScrapDetailModal
+          scrap={activeScrap}
+          allTags={allTags}
+          isDemo={isDemo}
+          onClose={() => setActiveScrapId(null)}
+          onSave={handleSaveScrap}
+          onDelete={handleDeleteScrap}
+          onOpenExport={(s) => setExportScrapId(s.id)}
+        />
+      )}
 
-      <section className="status-box">
-        <div className="status-row">
-          <span className="label">웹 페이지 배포</span>
-          <span className="pill ok">정상 연결</span>
+      {/* 외부 내보내기(텍스트·PNG·PDF) 모달 */}
+      {exportScrap && (
+        <ExportModal
+          scrap={exportScrap}
+          isDemo={isDemo}
+          onClose={() => setExportScrapId(null)}
+          onNotify={notify}
+        />
+      )}
+
+      {/* 태그 폴더 일괄 관리 모달 */}
+      {tagManagerOpen && (
+        <TagManagerModal
+          allTags={allTags}
+          onClose={() => setTagManagerOpen(false)}
+          onRenameTag={(oldTag, newTag) =>
+            handleBulkTagUpdate(
+              (tags) => renameTagInList(tags, oldTag, newTag),
+              `#${oldTag} → #${newTag} 이름 변경 완료`,
+            )
+          }
+          onMergeTags={(sourceTag, targetTag) =>
+            handleBulkTagUpdate(
+              (tags) => mergeTagsInList(tags, sourceTag, targetTag),
+              `#${sourceTag} → #${targetTag} 병합 완료`,
+            )
+          }
+          onDeleteTag={(targetTag, includeChildren) =>
+            handleBulkTagUpdate(
+              (tags) => deleteTagInList(tags, targetTag, includeChildren),
+              `#${targetTag} 태그 삭제 완료`,
+            )
+          }
+        />
+      )}
+
+      {/* 토스트 알림 */}
+      {toast && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-slate-800 border border-slate-700 text-xs font-medium text-white shadow-xl">
+          {toast}
         </div>
-
-        <div className="status-row">
-          <span className="label">Vercel Serverless API</span>
-          {apiState === 'loading' && <span className="pill pending">확인 중...</span>}
-          {apiState === 'ok' && <span className="pill ok">정상 동작</span>}
-          {apiState === 'offline' && <span className="pill pending">로컬 Vite 모드</span>}
-        </div>
-
-        <div className="status-row">
-          <span className="label">Google OAuth 환경 변수</span>
-          {apiState !== 'ok' ? (
-            <span className="pill pending">배포 후 확인</span>
-          ) : health?.env.googleClientId &&
-            health?.env.googleClientSecret &&
-            health?.env.allowedEmail ? (
-            <span className="pill ok">설정 완료</span>
-          ) : (
-            <span className="pill pending">미설정 (Step 4 예정)</span>
-          )}
-        </div>
-      </section>
-
-      <p className="footer">
-        현재 주소: {origin}
-        <br />
-        OAuth 리디렉션 URI: {origin}/auth/callback
-      </p>
-    </main>
+      )}
+    </div>
   );
 }

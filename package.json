@@ -8,6 +8,12 @@
   "scripts": {
     "dev:web": "npm run dev --workspace=@riverscrap/web",
     "build:web": "npm run build --workspace=@riverscrap/web",
-    "build": "npm run build:web"
+    "build": "npm run build:web",
+    "test": "npm run test --workspace=@riverscrap/shared",
+    "typecheck": "npm run typecheck --workspace=@riverscrap/shared"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.7"
   }
 }

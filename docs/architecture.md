@@ -14,7 +14,7 @@
 | **모노레포** | npm workspaces + TypeScript | Windows 환경에서 추가 도구 없이 바로 실행, Vercel 빌드 호환성 우수 |
 | **브라우저 확장 (`apps/extension`)** | Manifest V3, Vite, React 18, Tailwind CSS | Chrome · Naver Whale 100% 공용 빌드, Shadow DOM 격리로 대상 웹페이지 CSS 간섭 방지 |
 | **콘텐츠 추출** | `@mozilla/readability`, 자체 Facebook DOM 파서, Canvas WebP 인코더 | 뉴스/블로그 본문 정제 검증됨, 외부 서버 없이 브라우저 내에서 이미지 최적화 완료 |
-| **웹 뷰어 & PWA (`apps/web`)** | Vite, React 18, Tailwind CSS, `vite-plugin-pwa`, `idb` (IndexedDB) | 빠르고 가벼운 반응형 UI, iPhone Safari 홈 화면 추가(PWA) 및 로컬 고속 캐시 지원 |
+| **웹 뷰어 & PWA (`apps/web`)** | Vite, React 19, Tailwind CSS, `vite-plugin-pwa`, `idb` (IndexedDB), `html-to-image`, `jspdf` | 빠르고 가벼운 반응형 UI, iPhone Safari 홈 화면 추가(PWA), 로컬 고속 캐시 및 클라이언트 이미지/PDF 내보내기 지원 |
 | **인증 프록시 (`apps/web/api`)** | Vercel Serverless Functions (Node.js) | Google OAuth `client_secret` 안전 보관 + 본인 이메일 화이트리스트 검증 (무료 플랜) |
 | **클라우드 저장소** | Google Drive API v3 (`drive.file` 권한) | 보유 용량 활용, 7일 토큰 만료 없음(프로덕션 전환), 드라이브에서 직접 `.md`/`.webp` 열람 가능 |
 
@@ -57,6 +57,7 @@ e:\AGWork\Scrap\
 │       └── src/
 │           ├── auth/                 # 동일 창 Redirect OAuth 흐름 (iPhone PWA 호환)
 │           ├── sync/                 # Google Drive → IndexedDB 증분 동기화 및 이미지 Blob 캐시
+│           ├── export/               # 외부 내보내기 (텍스트 공유, PNG 카드 렌더링, PDF 생성, Web Share API)
 │           ├── components/           # 폴더형 태그 사이드바, 타임라인/캘린더, 카드/리스트, 이미지 라이트박스
 │           └── pages/                # 대시보드, 스크랩 상세/편집, 태그 관리, 로그인 콜백
 ```
@@ -158,7 +159,7 @@ images:
 
 ---
 
-## 5. 이미지 최적화 & iPhone 표시 설계
+## 5. 이미지 최적화, iPhone 표시 및 외부 내보내기 설계
 
 1. **수집 시점 최적화 (확장 프로그램)**
    - 페이스북 등 로그인 세션이 필요한 이미지는 Content Script / Service Worker에서 현재 브라우저 쿠키 컨텍스트로 `fetch` (CORS 차단 시 `chrome.runtime` 백그라운드 `fetch`로 우회 — 확장 프로그램 `host_permissions`로 모든 이미지 원본 바이트 안전 확보).
@@ -166,6 +167,11 @@ images:
 2. **열람 시점 표시 (PC 웹 & iPhone PWA)**
    - Drive API (`GET /drive/v3/files/{fileId}?alt=media`)로 OAuth 토큰을 실어 Blob 수신.
    - 수신한 이미지 Blob을 브라우저 **IndexedDB 이미지 캐시**(용량 상한 관리 예: 최근 열람 200MB LRU)에 저장하고 `URL.createObjectURL`로 렌더링 → iPhone Safari/PWA에서 엑박 없이 즉각 표시.
+3. **외부 내보내기 및 공유 (PC & iPhone PWA)**
+   - **텍스트 전용 스크랩**: 제목 + 본문 + 출처 URL을 정리해 원클릭 복사(PC) 또는 `navigator.share({ text })`(모바일 공유 시트)로 전송.
+   - **전체 이미지(PNG) 변환**: 공유 전용 카드 레이아웃(이미 로컬 Blob URL로 불러온 이미지를 사용해 CORS 문제 없음)을 `html-to-image`로 고해상도 PNG 1장으로 렌더링 → PC는 다운로드/클립보드 이미지 복사, iPhone은 `navigator.share({ files: [pngFile] })`로 카톡 전송·사진 저장 바로 연결.
+   - **PDF 변환**: 글이 길거나 이미지가 여러 장일 때 `jspdf`로 A4 비율 페이지 분할한 `.pdf` 파일 생성 → 다운로드 또는 iOS 공유 시트로 바로 전달.
+   - **공유 옵션**: 외부 공유 전 **내 개인 메모 포함/제외**, **출처 링크 포함/제외** 토글 제공.
 
 ---
 

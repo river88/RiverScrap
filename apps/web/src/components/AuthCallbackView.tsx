@@ -1,0 +1,104 @@
+import { useEffect, useState } from 'react';
+import { CheckCircle2, Loader2, XCircle } from 'lucide-react';
+import { completeOAuthCallback, startGoogleLogin, type AuthSession } from '../auth/oauth';
+
+interface AuthCallbackViewProps {
+  mode: 'callback' | 'extension-start';
+  onSuccess: (session: AuthSession) => void;
+  onBackToLogin: (error: string) => void;
+}
+
+export function AuthCallbackView({ mode, onSuccess, onBackToLogin }: AuthCallbackViewProps) {
+  const [status, setStatus] = useState<'working' | 'extension-done' | 'error'>('working');
+  const [message, setMessage] = useState('Google 로그인을 처리하고 있습니다...');
+
+  useEffect(() => {
+    let cancelled = false;
+
+    if (mode === 'extension-start') {
+      setMessage('브라우저 확장 프로그램용 Google 로그인을 시작합니다...');
+      startGoogleLogin(true).catch((err) => {
+        if (!cancelled) {
+          setStatus('error');
+          setMessage(err instanceof Error ? err.message : '로그인 시작에 실패했습니다.');
+        }
+      });
+      return;
+    }
+
+    completeOAuthCallback(window.location.search)
+      .then(({ session, forExtension }) => {
+        if (cancelled) return;
+        window.history.replaceState({}, '', '/');
+
+        if (forExtension) {
+          // 크롬/웨일 확장 프로그램의 Content Script와 안전하게 토큰 핸드셰이크
+          setStatus('extension-done');
+          setMessage('확장 프로그램에 로그인 정보를 전달하고 있습니다...');
+
+          const sendTokens = () => {
+            window.postMessage(
+              {
+                type: 'RIVERSCRAP_EXT_TOKENS',
+                payload: session,
+              },
+              window.location.origin,
+            );
+          };
+
+          const onMsg = (event: MessageEvent) => {
+            if (event.origin !== window.location.origin) return;
+            if (event.data?.type === 'RIVERSCRAP_EXT_READY') {
+              sendTokens();
+            } else if (event.data?.type === 'RIVERSCRAP_EXT_ACK') {
+              setMessage('로그인 완료! 이 탭은 자동으로 닫히거나 닫으셔도 됩니다.');
+              setTimeout(() => window.close(), 800);
+            }
+          };
+
+          window.addEventListener('message', onMsg);
+          sendTokens();
+          return;
+        }
+
+        onSuccess(session);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        const msg = err instanceof Error ? err.message : '로그인 처리에 실패했습니다.';
+        setStatus('error');
+        setMessage(msg);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, onSuccess]);
+
+  return (
+    <div className="min-h-dvh bg-slate-950 text-slate-100 flex items-center justify-center p-5">
+      <div className="w-full max-w-sm rounded-2xl bg-slate-900 border border-slate-800 p-6 text-center space-y-4">
+        {status === 'working' && <Loader2 className="w-10 h-10 text-sky-400 animate-spin mx-auto" />}
+        {status === 'extension-done' && (
+          <CheckCircle2 className="w-10 h-10 text-emerald-400 mx-auto" />
+        )}
+        {status === 'error' && <XCircle className="w-10 h-10 text-rose-400 mx-auto" />}
+
+        <p className="text-sm text-slate-200 leading-relaxed">{message}</p>
+
+        {status === 'error' && (
+          <button
+            type="button"
+            onClick={() => {
+              window.history.replaceState({}, '', '/');
+              onBackToLogin(message);
+            }}
+            className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-white"
+          >
+            로그인 화면으로 돌아가기
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

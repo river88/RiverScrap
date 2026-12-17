@@ -1,0 +1,13 @@
+{
+  "name": "riverscrap-monorepo",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:web": "npm run dev --workspace=@riverscrap/web",
+    "build:web": "npm run build --workspace=@riverscrap/web",
+    "build": "npm run build:web"
+  }
+}

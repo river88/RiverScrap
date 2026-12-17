@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -18,6 +18,8 @@ interface ScrapDetailModalProps {
   scrap: ScrapItem;
   allTags: string[];
   isDemo: boolean;
+  /** 위에 다른 모달(예: 내보내기)이 떠 있을 때 ESC 키가 중복 처리되지 않도록 일시 중지 */
+  suspendEscape?: boolean;
   onClose: () => void;
   onSave: (updated: ScrapItem) => Promise<void>;
   onDelete: (scrap: ScrapItem) => Promise<void>;
@@ -28,6 +30,7 @@ export function ScrapDetailModal({
   scrap,
   allTags,
   isDemo,
+  suspendEscape = false,
   onClose,
   onSave,
   onDelete,
@@ -42,6 +45,30 @@ export function ScrapDetailModal({
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (suspendEscape) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (lightboxIdx !== null) {
+          setLightboxIdx(null);
+        } else {
+          onClose();
+        }
+      } else if (lightboxIdx !== null && scrap.images.length > 1) {
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          setLightboxIdx((lightboxIdx - 1 + scrap.images.length) % scrap.images.length);
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          setLightboxIdx((lightboxIdx + 1) % scrap.images.length);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [suspendEscape, lightboxIdx, scrap.images.length, onClose]);
 
   const suggestedTags = allTags
     .filter(

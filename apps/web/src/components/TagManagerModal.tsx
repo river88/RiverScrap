@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { GitMerge, Pencil, Trash2, X } from 'lucide-react';
 
 interface TagManagerModalProps {
@@ -22,6 +22,17 @@ export function TagManagerModal({
   const [targetTag, setTargetTag] = useState(allTags[1] ?? allTags[0] ?? '');
   const [includeChildren, setIncludeChildren] = useState(true);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -33,6 +33,17 @@ export function ExportModal({ scrap, isDemo, onClose, onNotify }: ExportModalPro
 
   const hasImages = scrap.images.length > 0;
   const canWebShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
 
   const runAction = async (key: string, fn: () => Promise<string>) => {
     setBusyAction(key);

@@ -574,6 +574,7 @@ export default function App() {
           scrap={activeScrap}
           allTags={allTags}
           isDemo={isDemo}
+          suspendEscape={Boolean(exportScrap)}
           onClose={() => setActiveScrapId(null)}
           onSave={handleSaveScrap}
           onDelete={handleDeleteScrap}

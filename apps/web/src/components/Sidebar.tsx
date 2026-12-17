@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Bookmark,
   ChevronDown,
@@ -66,6 +66,18 @@ export function Sidebar({
   onLogout,
 }: SidebarProps) {
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(() => new Set(['개발', '투자', '생활']));
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
 
   const toggleExpand = (path: string) => {
     setExpandedPaths((prev) => {

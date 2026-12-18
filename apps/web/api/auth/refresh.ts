@@ -1,14 +1,74 @@
-import {
-  applyCors,
-  getRequiredOAuthEnv,
-  readJsonBody,
-  verifyAllowedUser,
-  type VercelRequest,
-  type VercelResponse,
-} from './_helpers';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+
+type VercelRequest = IncomingMessage & {
+  body?: unknown;
+  method?: string;
+};
+
+type VercelResponse = ServerResponse & {
+  status: (code: number) => VercelResponse;
+  json: (body: unknown) => void;
+  end: (chunk?: unknown) => void;
+};
 
 interface RefreshPayload {
   refreshToken?: string;
+}
+
+function applyCors(req: VercelRequest, res: VercelResponse): boolean {
+  const origin = req.headers.origin;
+  if (
+    origin &&
+    (origin.startsWith('chrome-extension://') ||
+      origin.startsWith('whale-extension://') ||
+      origin.startsWith('http://localhost:') ||
+      origin.endsWith('.vercel.app'))
+  ) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+  }
+  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return true;
+  }
+  return false;
+}
+
+async function readJsonBody<T>(req: VercelRequest): Promise<T> {
+  if (req.body && typeof req.body === 'object') {
+    return req.body as T;
+  }
+  if (typeof req.body === 'string' && req.body.length > 0) {
+    return JSON.parse(req.body) as T;
+  }
+
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+  }
+  const raw = Buffer.concat(chunks).toString('utf8');
+  return (raw ? JSON.parse(raw) : {}) as T;
+}
+
+async function verifyAllowedUser(
+  accessToken: string,
+  allowedEmail: string,
+): Promise<{ ok: true; email: string } | { ok: false; email: string }> {
+  const res = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!res.ok) {
+    throw new Error(`Google userinfo 조회 실패 (HTTP ${res.status})`);
+  }
+  const data = (await res.json()) as { email?: string; email_verified?: boolean };
+  const email = (data.email ?? '').trim().toLowerCase();
+  if (!email || !data.email_verified || email !== allowedEmail) {
+    return { ok: false, email };
+  }
+  return { ok: true, email };
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -20,11 +80,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   try {
-    const { clientId, clientSecret, allowedEmail } = getRequiredOAuthEnv();
-    const { refreshToken } = await readJsonBody<RefreshPayload>(req);
+    const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
+    const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
+    const allowedEmail = process.env.ALLOWED_EMAIL?.trim().toLowerCase();
 
+    if (!clientId || !clientSecret || !allowedEmail) {
+      res.status(500).json({
+        error: 'missing_env',
+        detail: 'Vercel 환경 변수(GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, ALLOWED_EMAIL)가 누락되었습니다.',
+      });
+      return;
+    }
+
+    const { refreshToken } = await readJsonBody<RefreshPayload>(req);
     if (!refreshToken) {
-      res.status(400).json({ error: 'refreshToken is required' });
+      res.status(400).json({
+        error: 'invalid_request',
+        detail: 'refreshToken 값이 필요합니다.',
+      });
       return;
     }
 
@@ -39,7 +112,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }),
     });
 
-    const tokenData = (await tokenRes.json()) as {
+    const tokenData = (await tokenRes.json().catch(() => ({}))) as {
       access_token?: string;
       expires_in?: number;
       error?: string;
@@ -49,7 +122,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (!tokenRes.ok || !tokenData.access_token) {
       res.status(401).json({
         error: tokenData.error ?? 'token_refresh_failed',
-        detail: tokenData.error_description,
+        detail: tokenData.error_description ?? `Google 토큰 갱신 실패 (HTTP ${tokenRes.status})`,
       });
       return;
     }

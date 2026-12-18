@@ -1,16 +1,76 @@
-import {
-  applyCors,
-  getRequiredOAuthEnv,
-  readJsonBody,
-  verifyAllowedUser,
-  type VercelRequest,
-  type VercelResponse,
-} from './_helpers';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+
+type VercelRequest = IncomingMessage & {
+  body?: unknown;
+  method?: string;
+};
+
+type VercelResponse = ServerResponse & {
+  status: (code: number) => VercelResponse;
+  json: (body: unknown) => void;
+  end: (chunk?: unknown) => void;
+};
 
 interface ExchangePayload {
   code?: string;
   codeVerifier?: string;
   redirectUri?: string;
+}
+
+function applyCors(req: VercelRequest, res: VercelResponse): boolean {
+  const origin = req.headers.origin;
+  if (
+    origin &&
+    (origin.startsWith('chrome-extension://') ||
+      origin.startsWith('whale-extension://') ||
+      origin.startsWith('http://localhost:') ||
+      origin.endsWith('.vercel.app'))
+  ) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+  }
+  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return true;
+  }
+  return false;
+}
+
+async function readJsonBody<T>(req: VercelRequest): Promise<T> {
+  if (req.body && typeof req.body === 'object') {
+    return req.body as T;
+  }
+  if (typeof req.body === 'string' && req.body.length > 0) {
+    return JSON.parse(req.body) as T;
+  }
+
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+  }
+  const raw = Buffer.concat(chunks).toString('utf8');
+  return (raw ? JSON.parse(raw) : {}) as T;
+}
+
+async function verifyAllowedUser(
+  accessToken: string,
+  allowedEmail: string,
+): Promise<{ ok: true; email: string } | { ok: false; email: string }> {
+  const res = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!res.ok) {
+    throw new Error(`Google userinfo 조회 실패 (HTTP ${res.status})`);
+  }
+  const data = (await res.json()) as { email?: string; email_verified?: boolean };
+  const email = (data.email ?? '').trim().toLowerCase();
+  if (!email || !data.email_verified || email !== allowedEmail) {
+    return { ok: false, email };
+  }
+  return { ok: true, email };
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -22,11 +82,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   try {
-    const { clientId, clientSecret, allowedEmail } = getRequiredOAuthEnv();
-    const { code, codeVerifier, redirectUri } = await readJsonBody<ExchangePayload>(req);
+    const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
+    const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
+    const allowedEmail = process.env.ALLOWED_EMAIL?.trim().toLowerCase();
 
+    if (!clientId || !clientSecret || !allowedEmail) {
+      res.status(500).json({
+        error: 'missing_env',
+        detail: 'Vercel 환경 변수(GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, ALLOWED_EMAIL)가 누락되었습니다.',
+      });
+      return;
+    }
+
+    const { code, codeVerifier, redirectUri } = await readJsonBody<ExchangePayload>(req);
     if (!code || !codeVerifier || !redirectUri) {
-      res.status(400).json({ error: 'code, codeVerifier, redirectUri are required' });
+      res.status(400).json({
+        error: 'invalid_request',
+        detail: 'code, codeVerifier, redirectUri 값이 필요합니다.',
+      });
       return;
     }
 
@@ -43,7 +116,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }),
     });
 
-    const tokenData = (await tokenRes.json()) as {
+    const tokenData = (await tokenRes.json().catch(() => ({}))) as {
       access_token?: string;
       refresh_token?: string;
       expires_in?: number;
@@ -54,7 +127,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (!tokenRes.ok || !tokenData.access_token) {
       res.status(401).json({
         error: tokenData.error ?? 'token_exchange_failed',
-        detail: tokenData.error_description,
+        detail: tokenData.error_description ?? `Google 토큰 교환 실패 (HTTP ${tokenRes.status})`,
       });
       return;
     }
@@ -63,7 +136,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (!verification.ok) {
       res.status(403).json({
         error: 'unauthorized_email',
-        detail: '허용된 개인 계정이 아닙니다.',
+        detail: `허용된 개인 계정이 아닙니다. (로그인 계정: ${verification.email || '알 수 없음'})`,
       });
       return;
     }

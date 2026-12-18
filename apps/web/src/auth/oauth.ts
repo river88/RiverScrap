@@ -144,13 +144,18 @@ export async function completeOAuthCallback(search: string): Promise<{
     }),
   });
 
-  const data = (await res.json().catch(() => ({}))) as Partial<AuthSession> & {
-    error?: string;
-    detail?: string;
-  };
+  const rawText = await res.text().catch(() => '');
+  let data: Partial<AuthSession> & { error?: string; detail?: string } = {};
+  try {
+    data = rawText ? (JSON.parse(rawText) as typeof data) : {};
+  } catch {
+    data = {};
+  }
 
   if (!res.ok || !data.accessToken || !data.email) {
-    throw new Error(data.detail ?? data.error ?? '토큰 발급에 실패했습니다.');
+    const snippet = rawText.replace(/\s+/g, ' ').trim().slice(0, 160);
+    const fallback = snippet ? `HTTP ${res.status}: ${snippet}` : `HTTP ${res.status}`;
+    throw new Error(data.detail ?? data.error ?? `토큰 발급에 실패했습니다. (${fallback})`);
   }
 
   const session: AuthSession = {
@@ -191,14 +196,20 @@ export async function getValidAccessToken(): Promise<string> {
         body: JSON.stringify({ refreshToken: session.refreshToken }),
       });
 
-      const data = (await res.json().catch(() => ({}))) as Partial<AuthSession> & {
-        error?: string;
-        detail?: string;
-      };
+      const rawText = await res.text().catch(() => '');
+      let data: Partial<AuthSession> & { error?: string; detail?: string } = {};
+      try {
+        data = rawText ? (JSON.parse(rawText) as typeof data) : {};
+      } catch {
+        data = {};
+      }
 
       if (!res.ok || !data.accessToken) {
         clearSession();
-        throw new Error(data.detail ?? '토큰 갱신에 실패했습니다. 다시 로그인해 주세요.');
+        const snippet = rawText.replace(/\s+/g, ' ').trim().slice(0, 160);
+        throw new Error(
+          data.detail ?? data.error ?? `토큰 갱신에 실패했습니다. (HTTP ${res.status}: ${snippet})`,
+        );
       }
 
       const updated: AuthSession = {

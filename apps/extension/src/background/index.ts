@@ -21,7 +21,7 @@ import type {
 import { fetchAndOptimizeImage } from './image-optimizer';
 
 const DEFAULT_APP_URL =
-  ((import.meta.env.VITE_APP_URL as string | undefined) || 'https://river-scrap.vercel.app').replace(
+  ((import.meta.env.VITE_APP_URL as string | undefined) || 'https://riverscrap.vercel.app').replace(
     /\/+$/,
     '',
   );

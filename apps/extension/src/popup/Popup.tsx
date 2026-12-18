@@ -164,7 +164,7 @@ export default function Popup() {
               type="text"
               value={appUrlInput}
               onChange={(e) => setAppUrlInput(e.target.value)}
-              placeholder="https://river-scrap.vercel.app"
+              placeholder="https://riverscrap.vercel.app"
               className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-sky-500"
             />
             <button

@@ -52,7 +52,7 @@
     },
     {
       "matches": [
-        "https://*.vercel.app/*",
+        "https://riverscrap.vercel.app/*",
         "http://localhost:5173/*"
       ],
       "js": ["auth-handoff.js"],

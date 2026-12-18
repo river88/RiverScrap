@@ -192,7 +192,7 @@ export default function Popup() {
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-white">게시물 · 요소 원클릭 선택</span>
               <kbd className="text-[10px] px-1.5 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-700">
-                Alt+S
+                Alt+R
               </kbd>
             </div>
             <p className="text-[11px] text-slate-400 mt-0.5">
@@ -229,7 +229,7 @@ export default function Popup() {
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-white">화면 영역 캡처</span>
               <kbd className="text-[10px] px-1.5 py-0.5 rounded bg-slate-950 text-slate-400 border border-slate-700">
-                Alt+Shift+S
+                Alt+Shift+R
               </kbd>
             </div>
             <p className="text-[11px] text-slate-400 mt-0.5">

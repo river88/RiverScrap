@@ -33,13 +33,13 @@
   "commands": {
     "start-picker": {
       "suggested_key": {
-        "default": "Alt+S"
+        "default": "Alt+R"
       },
       "description": "게시물 · 요소 원클릭 선택 모드 시작"
     },
     "start-capture": {
       "suggested_key": {
-        "default": "Alt+Shift+S"
+        "default": "Alt+Shift+R"
       },
       "description": "화면 영역 캡처 모드 시작"
     }

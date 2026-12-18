@@ -146,7 +146,7 @@ chrome.runtime.onInstalled.addListener(() => {
     });
     chrome.contextMenus.create({
       id: 'riverscrap-picker',
-      title: 'RiverScrap: 게시물 · 요소 선택 모드 (Alt+S)',
+      title: 'RiverScrap: 게시물 · 요소 선택 모드 (Alt+R)',
       contexts: ['page'],
     });
     chrome.contextMenus.create({
@@ -177,7 +177,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   }
 });
 
-// 단축키 처리 (Alt+S, Alt+Shift+S)
+// 단축키 처리 (Alt+R, Alt+Shift+R)
 chrome.commands.onCommand.addListener((command) => {
   if (command === 'start-picker') {
     void sendToActiveTab({ type: 'START_PICKER' });

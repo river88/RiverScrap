@@ -34,6 +34,7 @@ import { ExportModal } from './components/ExportModal';
 import { LoginView } from './components/LoginView';
 import { ScrapCard } from './components/ScrapCard';
 import { ScrapDetailModal } from './components/ScrapDetailModal';
+import { SettingsModal } from './components/SettingsModal';
 import { Sidebar, type SidebarSelection } from './components/Sidebar';
 import { TagManagerModal } from './components/TagManagerModal';
 import { clearAllCache, getAllCachedScraps, putCachedScrap } from './sync/db';
@@ -113,6 +114,7 @@ export default function App() {
   const [activeScrapId, setActiveScrapId] = useState<string | null>(null);
   const [exportScrapId, setExportScrapId] = useState<string | null>(null);
   const [tagManagerOpen, setTagManagerOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const notify = useCallback((message: string) => {
     setToast(message);
@@ -599,6 +601,7 @@ export default function App() {
         onSelect={setSelection}
         onSelectSource={setSelectedSource}
         onOpenTagManager={() => setTagManagerOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
         onResetDemo={() => {
           const fresh = resetDemoScraps();
           setScraps(fresh);
@@ -1042,6 +1045,15 @@ export default function App() {
               `#${targetTag} 태그 삭제 완료`,
             )
           }
+        />
+      )}
+
+      {/* 설정 모달 (저장소 정보 · PC 확장 프로그램 다운로드) */}
+      {settingsOpen && (
+        <SettingsModal
+          isDemo={isDemo}
+          userEmail={session?.email ?? ''}
+          onClose={() => setSettingsOpen(false)}
         />
       )}
 

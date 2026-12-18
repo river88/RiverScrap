@@ -130,7 +130,15 @@ const files = collectFiles(distDir);
 const zipBuffer = buildZip(files);
 fs.writeFileSync(zipPath, zipBuffer);
 
+// 웹 뷰어(https://riverscrap.vercel.app/riverscrap-extension.zip)에서 바로 다운로드할 수 있도록 동기화
+const webPublicDir = path.resolve(rootDir, '../web/public');
+fs.mkdirSync(webPublicDir, { recursive: true });
+const webZipPath = path.join(webPublicDir, 'riverscrap-extension.zip');
+fs.writeFileSync(webZipPath, zipBuffer);
+
 const sizeKb = (zipBuffer.length / 1024).toFixed(1);
 console.log(
-  `✓ Packaged extension (${files.length} files) -> apps/extension/riverscrap-extension.zip (${sizeKb} KB)`,
+  `✓ Packaged extension (${files.length} files, ${sizeKb} KB):\n` +
+    `  - apps/extension/riverscrap-extension.zip\n` +
+    `  - apps/web/public/riverscrap-extension.zip`,
 );

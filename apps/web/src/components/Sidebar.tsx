@@ -11,6 +11,7 @@ import {
   Inbox,
   LogOut,
   RotateCcw,
+  Settings,
   Settings2,
   Share2,
   Star,
@@ -52,6 +53,7 @@ interface SidebarProps {
   onSelect: (selection: SidebarSelection) => void;
   onSelectSource: (source: SourceType | 'all') => void;
   onOpenTagManager: () => void;
+  onOpenSettings: () => void;
   onResetDemo?: () => void;
   onLogout: () => void;
 }
@@ -82,6 +84,7 @@ export function Sidebar({
   onSelect,
   onSelectSource,
   onOpenTagManager,
+  onOpenSettings,
   onResetDemo,
   onLogout,
 }: SidebarProps) {
@@ -453,14 +456,27 @@ export function Sidebar({
             데모 샘플 데이터 초기화
           </button>
         )}
-        <button
-          type="button"
-          onClick={onLogout}
-          className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs text-slate-400 hover:text-rose-300 hover:bg-slate-800/80 transition-colors"
-        >
-          <LogOut className="w-3.5 h-3.5" />
-          {isDemo ? '로그인 화면으로 이동' : '로그아웃'}
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              onOpenSettings();
+              onClose();
+            }}
+            className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs text-slate-400 hover:text-white hover:bg-slate-800/80 transition-colors"
+          >
+            <Settings className="w-3.5 h-3.5" />
+            설정
+          </button>
+          <button
+            type="button"
+            onClick={onLogout}
+            className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs text-slate-400 hover:text-rose-300 hover:bg-slate-800/80 transition-colors"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            {isDemo ? '로그인' : '로그아웃'}
+          </button>
+        </div>
       </div>
     </div>
   );

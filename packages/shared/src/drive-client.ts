@@ -444,4 +444,93 @@ export class GoogleDriveClient {
     }
     await Promise.all(targets.map((id) => this.trashFile(id)));
   }
+
+  /**
+   * Google Drive 휴지통에 있는 RiverScrap 마크다운 파일 목록을 조회합니다.
+   */
+  async listTrashedScrapFiles(): Promise<DriveFileSummary[]> {
+    const q = `trashed = true and appProperties has { key='rsType' and value='scrap' }`;
+    const results: DriveFileSummary[] = [];
+    let pageToken: string | undefined;
+
+    do {
+      const params = new URLSearchParams({
+        q,
+        fields: 'nextPageToken,files(id,name,modifiedTime,appProperties)',
+        pageSize: '100',
+        orderBy: 'modifiedTime desc',
+        spaces: 'drive',
+      });
+      if (pageToken) {
+        params.set('pageToken', pageToken);
+      }
+
+      const res = await this.request(`${DRIVE_API_BASE}/files?${params.toString()}`);
+      const data = (await res.json()) as {
+        nextPageToken?: string;
+        files?: DriveFileSummary[];
+      };
+
+      if (data.files) {
+        results.push(...data.files);
+      }
+      pageToken = data.nextPageToken;
+    } while (pageToken);
+
+    return results;
+  }
+
+  /**
+   * 휴지통에 있는 파일을 원래 위치로 복원합니다.
+   */
+  async restoreFile(fileId: string): Promise<void> {
+    await this.request(`${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ trashed: false }),
+    });
+  }
+
+  /**
+   * 휴지통의 스크랩(.md)과 연결된 모든 이미지 파일을 함께 복원합니다.
+   */
+  async restoreScrapWithImages(scrap: Pick<ScrapItem, 'driveFileId' | 'images'>): Promise<void> {
+    const targets: string[] = [];
+    if (scrap.driveFileId) {
+      targets.push(scrap.driveFileId);
+    }
+    for (const img of scrap.images) {
+      if (img.driveFileId) {
+        targets.push(img.driveFileId);
+      }
+    }
+    await Promise.all(targets.map((id) => this.restoreFile(id)));
+  }
+
+  /**
+   * 파일을 Google Drive에서 영구 삭제합니다 (복구 불가).
+   */
+  async permanentlyDeleteFile(fileId: string): Promise<void> {
+    await this.request(`${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  /**
+   * 스크랩(.md)과 연결된 모든 이미지 파일을 영구 삭제합니다.
+   */
+  async permanentlyDeleteScrapWithImages(
+    scrap: Pick<ScrapItem, 'driveFileId' | 'images'>,
+  ): Promise<void> {
+    const targets: string[] = [];
+    if (scrap.driveFileId) {
+      targets.push(scrap.driveFileId);
+    }
+    for (const img of scrap.images) {
+      if (img.driveFileId) {
+        targets.push(img.driveFileId);
+      }
+    }
+    await Promise.all(targets.map((id) => this.permanentlyDeleteFile(id)));
+  }
 }

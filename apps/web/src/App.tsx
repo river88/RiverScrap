@@ -3,10 +3,13 @@ import {
   Calendar,
   LayoutGrid,
   List,
+  Loader2,
   Menu,
   RefreshCw,
+  RotateCcw,
   Search,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-react';
 import {
@@ -34,8 +37,21 @@ import { ScrapDetailModal } from './components/ScrapDetailModal';
 import { Sidebar, type SidebarSelection } from './components/Sidebar';
 import { TagManagerModal } from './components/TagManagerModal';
 import { clearAllCache, getAllCachedScraps, putCachedScrap } from './sync/db';
-import { loadDemoScraps, resetDemoScraps, saveDemoScraps } from './sync/demo-data';
-import { deleteDriveScrap, syncWithGoogleDrive, updateDriveScrap } from './sync/sync-engine';
+import {
+  loadDemoScraps,
+  loadDemoTrashedScraps,
+  resetDemoScraps,
+  saveDemoScraps,
+  saveDemoTrashedScraps,
+} from './sync/demo-data';
+import {
+  deleteDriveScrap,
+  loadTrashedScrapsFromDrive,
+  permanentlyDeleteDriveScrap,
+  restoreDriveScrap,
+  syncWithGoogleDrive,
+  updateDriveScrap,
+} from './sync/sync-engine';
 
 type DatePreset = 'all' | 'today' | '7d' | '30d' | 'custom';
 
@@ -63,6 +79,11 @@ export default function App() {
   const [loginError, setLoginError] = useState<string | null>(null);
 
   const [scraps, setScraps] = useState<ScrapItem[]>([]);
+  const [trashedScraps, setTrashedScraps] = useState<ScrapItem[]>([]);
+  const [trashLoaded, setTrashLoaded] = useState(false);
+  const [trashLoading, setTrashLoading] = useState(false);
+  const [confirmEmptyTrash, setConfirmEmptyTrash] = useState(false);
+  const [confirmPermDeleteId, setConfirmPermDeleteId] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -131,6 +152,8 @@ export default function App() {
     if (authRoute !== 'none') return;
     if (isDemo) {
       setScraps(loadDemoScraps());
+      setTrashedScraps(loadDemoTrashedScraps());
+      setTrashLoaded(true);
     } else if (session) {
       void runSync(false);
     }
@@ -205,15 +228,128 @@ export default function App() {
   const handleDeleteScrap = async (target: ScrapItem) => {
     if (isDemo) {
       const next = scraps.filter((s) => s.id !== target.id);
+      const nextTrash = [target, ...trashedScraps.filter((s) => s.id !== target.id)];
       setScraps(next);
+      setTrashedScraps(nextTrash);
+      setTrashLoaded(true);
       saveDemoScraps(next);
-      notify('스크랩을 삭제했습니다.');
+      saveDemoTrashedScraps(nextTrash);
+      notify('스크랩을 휴지통으로 이동했습니다.');
       return;
     }
 
     await deleteDriveScrap(target);
     setScraps((prev) => prev.filter((s) => s.id !== target.id));
+    setTrashedScraps((prev) => [target, ...prev.filter((s) => s.id !== target.id)]);
+    setTrashLoaded(true);
     notify('스크랩과 이미지를 Google Drive 휴지통으로 이동했습니다.');
+  };
+
+  /** 휴지통 폴더 진입 시(또는 새로고침 시) Google Drive 휴지통 목록을 지연 로딩 */
+  const loadTrash = useCallback(async () => {
+    if (isDemo) {
+      setTrashedScraps(loadDemoTrashedScraps());
+      setTrashLoaded(true);
+      return;
+    }
+    if (!session) return;
+    setTrashLoading(true);
+    try {
+      const list = await loadTrashedScrapsFromDrive();
+      setTrashedScraps(list);
+      setTrashLoaded(true);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '휴지통을 불러오지 못했습니다.');
+    } finally {
+      setTrashLoading(false);
+    }
+  }, [isDemo, session, notify]);
+
+  useEffect(() => {
+    if (selection.type === 'trash' && (isDemo || session) && authRoute === 'none') {
+      void loadTrash();
+    }
+    setConfirmEmptyTrash(false);
+    setConfirmPermDeleteId(null);
+  }, [selection.type, isDemo, session, authRoute, loadTrash]);
+
+  const handleRestoreScrap = async (target: ScrapItem) => {
+    if (isDemo) {
+      const nextTrash = trashedScraps.filter((s) => s.id !== target.id);
+      const nextScraps = [target, ...scraps.filter((s) => s.id !== target.id)].sort((a, b) =>
+        b.createdAt.localeCompare(a.createdAt),
+      );
+      setTrashedScraps(nextTrash);
+      setScraps(nextScraps);
+      saveDemoTrashedScraps(nextTrash);
+      saveDemoScraps(nextScraps);
+      notify('스크랩을 원래 위치로 복원했습니다.');
+      return;
+    }
+
+    setTrashLoading(true);
+    try {
+      await restoreDriveScrap(target);
+      setTrashedScraps((prev) => prev.filter((s) => s.id !== target.id));
+      setScraps((prev) =>
+        [target, ...prev.filter((s) => s.id !== target.id)].sort((a, b) =>
+          b.createdAt.localeCompare(a.createdAt),
+        ),
+      );
+      notify('스크랩과 이미지를 Google Drive에서 복원했습니다.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '복원에 실패했습니다.');
+    } finally {
+      setTrashLoading(false);
+    }
+  };
+
+  const handlePermanentlyDeleteScrap = async (target: ScrapItem) => {
+    setConfirmPermDeleteId(null);
+    if (isDemo) {
+      const nextTrash = trashedScraps.filter((s) => s.id !== target.id);
+      setTrashedScraps(nextTrash);
+      saveDemoTrashedScraps(nextTrash);
+      notify('스크랩을 영구 삭제했습니다.');
+      return;
+    }
+
+    setTrashLoading(true);
+    try {
+      await permanentlyDeleteDriveScrap(target);
+      setTrashedScraps((prev) => prev.filter((s) => s.id !== target.id));
+      notify('스크랩과 이미지를 영구 삭제했습니다.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '영구 삭제에 실패했습니다.');
+    } finally {
+      setTrashLoading(false);
+    }
+  };
+
+  const handleEmptyTrash = async () => {
+    setConfirmEmptyTrash(false);
+    if (trashedScraps.length === 0) return;
+
+    if (isDemo) {
+      setTrashedScraps([]);
+      saveDemoTrashedScraps([]);
+      notify('휴지통을 비웠습니다.');
+      return;
+    }
+
+    setTrashLoading(true);
+    try {
+      for (const item of trashedScraps) {
+        await permanentlyDeleteDriveScrap(item);
+      }
+      setTrashedScraps([]);
+      notify('휴지통을 모두 비웠습니다.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '휴지통 비우기에 실패했습니다.');
+      void loadTrash();
+    } finally {
+      setTrashLoading(false);
+    }
   };
 
   const handleBulkTagUpdate = async (
@@ -421,6 +557,7 @@ export default function App() {
   }
 
   const currentHeading = (() => {
+    if (selection.type === 'trash') return '휴지통';
     if (selection.type === 'tag') return `#${selection.tagPath}`;
     if (selection.type === 'favorites') return '즐겨찾기';
     if (selection.type === 'untagged') return '미분류 (태그 없음)';
@@ -455,6 +592,7 @@ export default function App() {
         untaggedCount={untaggedCount}
         engagementCounts={engagementCounts}
         oldDocStats={oldDocStats}
+        trashCount={trashLoaded || isDemo ? trashedScraps.length : null}
         tagTree={tagTree}
         selection={selection}
         selectedSource={selectedSource}
@@ -464,6 +602,7 @@ export default function App() {
         onResetDemo={() => {
           const fresh = resetDemoScraps();
           setScraps(fresh);
+          setTrashedScraps([]);
           notify('데모 샘플 데이터를 초기화했습니다.');
         }}
         onLogout={async () => {
@@ -473,6 +612,8 @@ export default function App() {
           setIsDemo(false);
           setSession(null);
           setScraps([]);
+          setTrashedScraps([]);
+          setTrashLoaded(false);
         }}
       />
 
@@ -619,26 +760,167 @@ export default function App() {
 
         {/* 본문 */}
         <main className="flex-1 px-4 sm:px-6 py-6 max-w-6xl w-full mx-auto pb-safe">
-          <div className="flex items-center justify-between mb-5">
-            <div>
-              <h2 className="text-lg font-bold text-white">{currentHeading}</h2>
-              <p className="text-xs text-slate-500 mt-0.5">{filteredScraps.length}개의 스크랩</p>
+          {selection.type === 'trash' ? (
+            <div className="space-y-5">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div>
+                  <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                    <Trash2 className="w-5 h-5 text-rose-400" />
+                    휴지통
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    {trashedScraps.length}개의 삭제된 스크랩 · Google Drive 정책상 30일 후 자동 영구 삭제됩니다.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {!isDemo && (
+                    <button
+                      type="button"
+                      disabled={trashLoading}
+                      onClick={() => void loadTrash()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-300 hover:text-white"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${trashLoading ? 'animate-spin' : ''}`} />
+                      새로고침
+                    </button>
+                  )}
+
+                  {trashedScraps.length > 0 &&
+                    (!confirmEmptyTrash ? (
+                      <button
+                        type="button"
+                        disabled={trashLoading}
+                        onClick={() => setConfirmEmptyTrash(true)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-xs font-medium text-rose-300"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        휴지통 비우기
+                      </button>
+                    ) : (
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs text-rose-300">모두 영구 삭제할까요?</span>
+                        <button
+                          type="button"
+                          onClick={() => void handleEmptyTrash()}
+                          className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold"
+                        >
+                          확인
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmEmptyTrash(false)}
+                          className="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 text-xs"
+                        >
+                          취소
+                        </button>
+                      </div>
+                    ))}
+                </div>
+              </div>
+
+              {trashLoading && trashedScraps.length === 0 ? (
+                <div className="rounded-2xl border border-slate-800 py-16 text-center text-sm text-slate-400 flex flex-col items-center gap-2">
+                  <Loader2 className="w-6 h-6 animate-spin text-sky-400" />
+                  <span>휴지통 목록을 불러오는 중...</span>
+                </div>
+              ) : trashedScraps.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-slate-800 py-16 px-4 text-center space-y-2">
+                  <p className="text-sm font-medium text-slate-300">휴지통이 비어 있습니다.</p>
+                  <p className="text-xs text-slate-500">
+                    삭제한 스크랩과 이미지는 이곳에 보관되며 언제든 원래 위치로 복원할 수 있습니다.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {trashedScraps.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl bg-slate-900/90 border border-slate-800"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center gap-2 text-xs text-slate-500">
+                          <span className="px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">
+                            {item.sourceType}
+                          </span>
+                          <span>{item.createdAt.slice(0, 10)}</span>
+                          {item.images.length > 0 && <span>· 이미지 {item.images.length}장</span>}
+                        </div>
+                        <h3 className="text-sm font-semibold text-white truncate">
+                          {item.title || '(제목 없음)'}
+                        </h3>
+                        {item.content && (
+                          <p className="text-xs text-slate-400 line-clamp-1">{item.content}</p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={trashLoading}
+                          onClick={() => void handleRestoreScrap(item)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/35 text-xs font-medium text-sky-300"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          복원
+                        </button>
+
+                        {confirmPermDeleteId === item.id ? (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => void handlePermanentlyDeleteScrap(item)}
+                              className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold"
+                            >
+                              완전 삭제
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmPermDeleteId(null)}
+                              className="px-2 py-1.5 rounded-lg bg-slate-800 text-slate-300 text-xs"
+                            >
+                              취소
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={trashLoading}
+                            onClick={() => setConfirmPermDeleteId(item.id)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-600/25 text-xs text-slate-300 hover:text-rose-300"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            영구 삭제
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
-            {hasActiveFilter && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSelection({ type: 'all' });
-                  setSelectedSource('all');
-                  setDatePreset('all');
-                  setSearchQuery('');
-                }}
-                className="text-xs text-sky-400 hover:underline"
-              >
-                필터 초기화
-              </button>
-            )}
-          </div>
+          ) : (
+            <>
+              <div className="flex items-center justify-between mb-5">
+                <div>
+                  <h2 className="text-lg font-bold text-white">{currentHeading}</h2>
+                  <p className="text-xs text-slate-500 mt-0.5">{filteredScraps.length}개의 스크랩</p>
+                </div>
+                {hasActiveFilter && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelection({ type: 'all' });
+                      setSelectedSource('all');
+                      setDatePreset('all');
+                      setSearchQuery('');
+                    }}
+                    className="text-xs text-sky-400 hover:underline"
+                  >
+                    필터 초기화
+                  </button>
+                )}
+              </div>
 
           {filteredScraps.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-800 py-16 px-4 text-center space-y-2">
@@ -706,6 +988,8 @@ export default function App() {
                 </section>
               ))}
             </div>
+          )}
+            </>
           )}
         </main>
       </div>

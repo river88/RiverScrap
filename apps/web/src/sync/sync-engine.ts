@@ -93,6 +93,47 @@ export async function deleteDriveScrap(scrap: ScrapItem): Promise<void> {
 }
 
 /**
+ * Google Drive 휴지통에 보관된 스크랩 목록을 불러옵니다 (휴지통 폴더 진입 시 지연 로딩).
+ */
+export async function loadTrashedScrapsFromDrive(): Promise<ScrapItem[]> {
+  const files = await driveClient.listTrashedScrapFiles();
+  const items: ScrapItem[] = [];
+  const batchSize = 5;
+
+  for (let i = 0; i < files.length; i += batchSize) {
+    const batch = files.slice(i, i + batchSize);
+    const settled = await Promise.allSettled(
+      batch.map(async (file) => {
+        const md = await driveClient.downloadTextFile(file.id);
+        return parseScrapMarkdown(md, {
+          driveFileId: file.id,
+          driveModifiedTime: file.modifiedTime,
+        });
+      }),
+    );
+
+    for (const res of settled) {
+      if (res.status === 'fulfilled') {
+        items.push(res.value);
+      }
+    }
+  }
+
+  return items.sort((a, b) =>
+    (b.driveModifiedTime ?? b.updatedAt).localeCompare(a.driveModifiedTime ?? a.updatedAt),
+  );
+}
+
+export async function restoreDriveScrap(scrap: ScrapItem): Promise<void> {
+  await driveClient.restoreScrapWithImages(scrap);
+  await putCachedScrap(scrap);
+}
+
+export async function permanentlyDeleteDriveScrap(scrap: ScrapItem): Promise<void> {
+  await driveClient.permanentlyDeleteScrapWithImages(scrap);
+}
+
+/**
  * Drive 이미지를 OAuth 인증으로 안전하게 내려받아 IndexedDB에 캐싱하고 Blob을 반환합니다.
  */
 export async function loadDriveImageBlob(driveFileId: string): Promise<Blob> {

@@ -227,9 +227,26 @@ export function saveDemoScraps(scraps: ScrapItem[]): void {
   localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(scraps));
 }
 
+const DEMO_TRASH_STORAGE_KEY = 'riverscrap_demo_trash_v1';
+
 export function resetDemoScraps(): ScrapItem[] {
   localStorage.removeItem(DEMO_STORAGE_KEY);
+  localStorage.removeItem(DEMO_TRASH_STORAGE_KEY);
   return INITIAL_DEMO_SCRAPS;
+}
+
+export function loadDemoTrashedScraps(): ScrapItem[] {
+  try {
+    const raw = localStorage.getItem(DEMO_TRASH_STORAGE_KEY);
+    if (!raw) return [];
+    return JSON.parse(raw) as ScrapItem[];
+  } catch {
+    return [];
+  }
+}
+
+export function saveDemoTrashedScraps(scraps: ScrapItem[]): void {
+  localStorage.setItem(DEMO_TRASH_STORAGE_KEY, JSON.stringify(scraps));
 }
 
 export function loadDemoImageBlob(driveFileId: string): Blob | null {

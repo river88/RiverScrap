@@ -114,4 +114,42 @@ describe('GoogleDriveClient', () => {
     await client.trashScrapWithImages(scrap);
     expect(trashedIds.sort()).toEqual(['img-file-1', 'img-file-2', 'md-file-1']);
   });
+
+  it('restores and permanently deletes both markdown file and all attached images', async () => {
+    const restoredIds: string[] = [];
+    const deletedIds: string[] = [];
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const match = url.match(/\/files\/([^?]+)/);
+      const id = match?.[1] ?? '';
+
+      if (init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body)) as { trashed?: boolean };
+        if (body.trashed === false) restoredIds.push(id);
+        return jsonResponse({ id });
+      }
+      if (init?.method === 'DELETE') {
+        deletedIds.push(id);
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`Unexpected call: ${init?.method} ${url}`);
+    };
+
+    const client = new GoogleDriveClient({
+      getAccessToken: async () => 'test-token',
+      fetchImpl: mockFetch,
+    });
+
+    const scrap: Pick<ScrapItem, 'driveFileId' | 'images'> = {
+      driveFileId: 'md-file-9',
+      images: [{ filename: '1.webp', driveFileId: 'img-file-9' }],
+    };
+
+    await client.restoreScrapWithImages(scrap);
+    expect(restoredIds.sort()).toEqual(['img-file-9', 'md-file-9']);
+
+    await client.permanentlyDeleteScrapWithImages(scrap);
+    expect(deletedIds.sort()).toEqual(['img-file-9', 'md-file-9']);
+  });
 });

@@ -15,6 +15,7 @@ import {
   Share2,
   Star,
   Tag,
+  Trash2,
   X,
 } from 'lucide-react';
 import {
@@ -31,7 +32,8 @@ export type SidebarSelection =
   | { type: 'untagged' }
   | { type: 'engagement'; filter: EngagementFilter }
   | { type: 'old'; bucket: OldDocBucket | 'all' }
-  | { type: 'tag'; tagPath: string };
+  | { type: 'tag'; tagPath: string }
+  | { type: 'trash' };
 
 interface SidebarProps {
   isOpen: boolean;
@@ -43,6 +45,7 @@ interface SidebarProps {
   untaggedCount: number;
   engagementCounts: { all: number; frequent: number; shared: number };
   oldDocStats: { total: number; counts: Record<OldDocBucket, number> };
+  trashCount: number | null;
   tagTree: TagTreeNode[];
   selection: SidebarSelection;
   selectedSource: SourceType | 'all';
@@ -72,6 +75,7 @@ export function Sidebar({
   untaggedCount,
   engagementCounts,
   oldDocStats,
+  trashCount,
   tagTree,
   selection,
   selectedSource,
@@ -417,6 +421,23 @@ export function Sidebar({
               })}
             </div>
           )}
+
+          {/* 휴지통 */}
+          <button
+            type="button"
+            onClick={() => handleSelect({ type: 'trash' })}
+            className={`mt-1 w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors ${
+              selection.type === 'trash'
+                ? 'bg-rose-500/20 text-rose-300 font-medium'
+                : 'text-slate-400 hover:bg-slate-800 hover:text-rose-200'
+            }`}
+          >
+            <Trash2 className="w-4 h-4 text-rose-400/80" />
+            <span className="flex-1 text-left">휴지통</span>
+            {trashCount !== null && trashCount > 0 && (
+              <span className="text-xs text-rose-300/80 tabular-nums">{trashCount}</span>
+            )}
+          </button>
         </div>
       </div>
 

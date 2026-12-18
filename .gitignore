@@ -5,6 +5,7 @@ node_modules/
 dist/
 build/
 *.tsbuildinfo
+apps/extension/*.zip
 
 # Environment variables & secrets
 .env

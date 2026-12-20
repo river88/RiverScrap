@@ -20,6 +20,8 @@ import {
   X,
 } from 'lucide-react';
 import {
+  APP_UPDATED_AT,
+  APP_VERSION,
   OLD_DOC_BUCKETS,
   type EngagementFilter,
   type OldDocBucket,
@@ -177,9 +179,20 @@ export function Sidebar({
           <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-sky-500 to-blue-600 flex items-center justify-center shadow-sm">
             <Bookmark className="w-4 h-4 text-white" />
           </div>
-          <div>
-            <h1 className="text-base font-bold text-white leading-tight">RiverScrap</h1>
-            <p className="text-[11px] text-slate-400 truncate max-w-[160px]">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <h1 className="text-base font-bold text-white leading-tight">RiverScrap</h1>
+              <span
+                className="px-1.5 py-0.5 rounded-md bg-sky-500/15 border border-sky-500/30 text-[10px] font-semibold text-sky-300 tabular-nums"
+                title={`업데이트: ${APP_UPDATED_AT}`}
+              >
+                v{APP_VERSION}
+              </span>
+            </div>
+            <p className="text-[10px] text-slate-500 tabular-nums mt-0.5">
+              {APP_UPDATED_AT}
+            </p>
+            <p className="text-[11px] text-slate-400 truncate max-w-[165px]">
               {isDemo ? '로컬 데모 모드' : userEmail}
             </p>
           </div>

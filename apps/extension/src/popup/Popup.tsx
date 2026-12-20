@@ -15,7 +15,7 @@ import {
   Settings,
   X,
 } from 'lucide-react';
-import { normalizeTag, normalizeTagList } from '@riverscrap/shared';
+import { APP_UPDATED_AT, APP_VERSION, normalizeTag, normalizeTagList } from '@riverscrap/shared';
 import type {
   ExtensionMessage,
   ExtensionSettings,
@@ -417,7 +417,18 @@ export default function Popup() {
           <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-sky-500 to-blue-600 flex items-center justify-center">
             <Bookmark className="w-4 h-4 text-white" />
           </div>
-          <span className="font-bold text-sm text-white">RiverScrap</span>
+          <div>
+            <div className="flex items-center gap-1.5">
+              <span className="font-bold text-sm text-white leading-none">RiverScrap</span>
+              <span
+                className="px-1.5 py-0.5 rounded bg-sky-500/15 text-[10px] font-semibold text-sky-300 leading-none"
+                title={`업데이트: ${APP_UPDATED_AT}`}
+              >
+                v{APP_VERSION}
+              </span>
+            </div>
+            <span className="text-[10px] text-slate-500 tabular-nums">{APP_UPDATED_AT}</span>
+          </div>
         </div>
 
         <div className="flex items-center gap-1">

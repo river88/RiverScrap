@@ -9,7 +9,7 @@ import {
   Settings,
   X,
 } from 'lucide-react';
-import { APP_VERSION } from '@riverscrap/shared';
+import { APP_UPDATED_AT, APP_VERSION } from '@riverscrap/shared';
 
 interface SettingsModalProps {
   isDemo: boolean;
@@ -81,6 +81,11 @@ export function SettingsModal({ isDemo, userEmail, onClose }: SettingsModalProps
               <HardDrive className="w-3.5 h-3.5 text-sky-400" />
               저장소 정보
             </div>
+            <p className="text-slate-400">
+              앱 버전:{' '}
+              <span className="text-sky-300 font-semibold">v{APP_VERSION}</span>{' '}
+              <span className="text-slate-500">({APP_UPDATED_AT} 업데이트)</span>
+            </p>
             <p className="text-slate-400">
               연결 상태:{' '}
               <span className="text-slate-200">

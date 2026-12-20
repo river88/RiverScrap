@@ -10,6 +10,7 @@
     "build:web": "npm run build --workspace=@riverscrap/web",
     "build:ext": "npm run build --workspace=@riverscrap/extension",
     "pack:ext": "npm run build --workspace=@riverscrap/extension",
+    "bump": "node scripts/bump-version.mjs",
     "build": "npm run build:web && npm run build:ext",
     "test": "npm run test --workspace=@riverscrap/shared",
     "typecheck": "npm run typecheck --workspace=@riverscrap/shared && npm run typecheck --workspace=@riverscrap/extension"

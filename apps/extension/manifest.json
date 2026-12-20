@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "RiverScrap",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "페이스북, 뉴스, 웹페이지의 텍스트와 이미지를 원클릭으로 스크랩해 Google Drive에 영구 저장합니다.",
   "icons": {
     "16": "icons/icon-16.png",
@@ -47,8 +47,12 @@
   },
   "content_scripts": [
     {
-      "matches": ["<all_urls>"],
-      "js": ["content.js"],
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_idle"
     },
     {
@@ -56,7 +60,9 @@
         "https://riverscrap.vercel.app/*",
         "http://localhost:5173/*"
       ],
-      "js": ["auth-handoff.js"],
+      "js": [
+        "auth-handoff.js"
+      ],
       "run_at": "document_start"
     }
   ]

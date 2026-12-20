@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Bookmark, HardDrive, LogIn, Play } from 'lucide-react';
+import { APP_UPDATED_AT, APP_VERSION } from '@riverscrap/shared';
 import { getGoogleClientId, startGoogleLogin } from '../auth/oauth';
 
 interface LoginViewProps {
@@ -30,7 +31,13 @@ export function LoginView({ onStartDemo, errorMessage }: LoginViewProps) {
           <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-sky-500 to-blue-600 flex items-center justify-center shadow-lg shadow-sky-900/40">
             <Bookmark className="w-7 h-7 text-white" />
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">RiverScrap</h1>
+          <div className="flex items-center justify-center gap-2">
+            <h1 className="text-2xl font-bold tracking-tight text-white">RiverScrap</h1>
+            <span className="px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-500/30 text-xs font-semibold text-sky-300">
+              v{APP_VERSION}
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-500">업데이트: {APP_UPDATED_AT}</p>
           <p className="text-sm text-slate-400">
             Chrome · Naver Whale 웹 스크랩 &amp; Google Drive 개인 보관함
           </p>

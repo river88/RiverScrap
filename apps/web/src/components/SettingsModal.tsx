@@ -5,15 +5,24 @@ import {
   Download,
   HardDrive,
   Keyboard,
+  Monitor,
+  Moon,
   Puzzle,
   Settings,
+  Sun,
+  Type,
   X,
 } from 'lucide-react';
 import { APP_UPDATED_AT, APP_VERSION } from '@riverscrap/shared';
+import type { FontSizePreference, ThemePreference } from '../hooks/usePreferences';
 
 interface SettingsModalProps {
   isDemo: boolean;
   userEmail: string;
+  theme: ThemePreference;
+  fontSize: FontSizePreference;
+  onChangeTheme: (theme: ThemePreference) => void;
+  onChangeFontSize: (fontSize: FontSizePreference) => void;
   onClose: () => void;
 }
 
@@ -32,7 +41,15 @@ const SHORTCUT_ROWS: Array<{
   { scope: '웹', action: '이미지 확대 시 이전 / 다음', win: '← / →', mac: '← / →' },
 ];
 
-export function SettingsModal({ isDemo, userEmail, onClose }: SettingsModalProps) {
+export function SettingsModal({
+  isDemo,
+  userEmail,
+  theme,
+  fontSize,
+  onChangeTheme,
+  onChangeFontSize,
+  onClose,
+}: SettingsModalProps) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   useEffect(() => {
@@ -75,6 +92,68 @@ export function SettingsModal({ isDemo, userEmail, onClose }: SettingsModalProps
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-5 pb-safe">
+          {/* 화면 테마 & 본문 글자 크기 */}
+          <section className="rounded-xl bg-slate-950/70 border border-slate-800 p-4 space-y-3.5 text-xs">
+            <div className="space-y-2">
+              <div className="flex items-center gap-1.5 text-slate-200 font-semibold">
+                <Sun className="w-3.5 h-3.5 text-sky-400" />
+                화면 테마
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    ['system', '시스템', Monitor],
+                    ['dark', '다크', Moon],
+                    ['light', '라이트', Sun],
+                  ] as const
+                ).map(([val, label, Icon]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => onChangeTheme(val)}
+                    className={`flex items-center justify-center gap-1.5 py-2 rounded-lg border text-xs font-medium transition-colors ${
+                      theme === val
+                        ? 'bg-sky-500 text-white border-sky-400'
+                        : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-2 pt-2 border-t border-slate-800/80">
+              <div className="flex items-center gap-1.5 text-slate-200 font-semibold">
+                <Type className="w-3.5 h-3.5 text-sky-400" />
+                본문 글자 크기 (모바일 가독성)
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    ['normal', '보통'],
+                    ['large', '크게'],
+                    ['xlarge', '아주 크게'],
+                  ] as const
+                ).map(([val, label]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => onChangeFontSize(val)}
+                    className={`py-2 rounded-lg border text-xs font-medium transition-colors ${
+                      fontSize === val
+                        ? 'bg-sky-500 text-white border-sky-400'
+                        : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </section>
+
           {/* 계정 및 저장소 정보 */}
           <section className="rounded-xl bg-slate-950/70 border border-slate-800 p-4 space-y-1.5 text-xs">
             <div className="flex items-center gap-1.5 text-slate-200 font-semibold mb-1">

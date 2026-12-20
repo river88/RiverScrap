@@ -9,15 +9,19 @@ import {
   Share2,
   Star,
   Trash2,
+  Type,
   X,
 } from 'lucide-react';
 import { normalizeTag, normalizeTagList, type ScrapItem } from '@riverscrap/shared';
+import type { FontSizePreference } from '../hooks/usePreferences';
 import { DriveImage } from './DriveImage';
 
 interface ScrapDetailModalProps {
   scrap: ScrapItem;
   allTags: string[];
   isDemo: boolean;
+  fontSize: FontSizePreference;
+  onCycleFontSize: () => void;
   /** 위에 다른 모달(예: 내보내기)이 떠 있을 때 ESC 키가 중복 처리되지 않도록 일시 중지 */
   suspendEscape?: boolean;
   onClose: () => void;
@@ -30,6 +34,8 @@ export function ScrapDetailModal({
   scrap,
   allTags,
   isDemo,
+  fontSize,
+  onCycleFontSize,
   suspendEscape = false,
   onClose,
   onSave,
@@ -147,6 +153,18 @@ export function ScrapDetailModal({
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={onCycleFontSize}
+              className="px-2 py-1.5 rounded-lg hover:bg-slate-800 text-slate-300 hover:text-sky-400 inline-flex items-center gap-1 text-xs"
+              title="본문 글자 크기 전환 (보통 / 크게 / 아주 크게)"
+            >
+              <Type className="w-3.5 h-3.5" />
+              <span className="text-[10px]">
+                {fontSize === 'xlarge' ? '특대' : fontSize === 'large' ? '크게' : '보통'}
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={() => persistQuickPatch({ favorite: !scrap.favorite })}
@@ -328,7 +346,7 @@ export function ScrapDetailModal({
               />
             </div>
           ) : (
-            <div className="text-sm sm:text-[15px] text-slate-200 leading-relaxed whitespace-pre-wrap">
+            <div className="rs-reading-body text-slate-200 whitespace-pre-wrap">
               {scrap.content}
             </div>
           )}

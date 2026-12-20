@@ -260,7 +260,7 @@ export function ExportModal({ scrap, isDemo, onClose, onNotify, onExported }: Ex
 
           <div
             ref={cardRef}
-            className="bg-white text-slate-900 rounded-xl p-6 shadow-md space-y-4"
+            className="rs-export-paper bg-white text-slate-900 rounded-xl p-6 shadow-md space-y-4"
           >
             <div className="flex items-center justify-between text-xs text-slate-500 border-b border-slate-200 pb-3">
               <span className="font-semibold text-sky-600">RiverScrap</span>

@@ -7,11 +7,13 @@ import {
   List,
   Loader2,
   Menu,
+  Moon,
   RefreshCw,
   RotateCcw,
   Search,
   Sparkles,
   Star,
+  Sun,
   Tag,
   Trash2,
   X,
@@ -50,6 +52,7 @@ import { ScrapDetailModal } from './components/ScrapDetailModal';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar, type SidebarSelection } from './components/Sidebar';
 import { TagManagerModal } from './components/TagManagerModal';
+import { usePreferences } from './hooks/usePreferences';
 import { clearAllCache, getAllCachedScraps, putCachedScrap } from './sync/db';
 import {
   loadDemoScraps,
@@ -95,6 +98,7 @@ export default function App() {
   const [session, setSession] = useState<AuthSession | null>(() => getStoredSession());
   const [isDemo, setIsDemo] = useState<boolean>(() => localStorage.getItem('riverscrap_demo_mode') === '1');
   const [loginError, setLoginError] = useState<string | null>(null);
+  const { theme, resolvedTheme, setTheme, fontSize, setFontSize, cycleFontSize } = usePreferences();
 
   const [scraps, setScraps] = useState<ScrapItem[]>([]);
   const [trashedScraps, setTrashedScraps] = useState<ScrapItem[]>([]);
@@ -1027,6 +1031,16 @@ export default function App() {
               </button>
             </div>
 
+            <button
+              type="button"
+              onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
+              className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-amber-400"
+              title={resolvedTheme === 'dark' ? '라이트 모드로 전환' : '다크 모드로 전환'}
+              aria-label="화면 테마 전환"
+            >
+              {resolvedTheme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+
             {!isDemo && (
               <button
                 type="button"
@@ -1113,7 +1127,17 @@ export default function App() {
                 </div>
 
                 <div className="flex items-center gap-2">
-                  {!isDemo && (
+                  <button
+              type="button"
+              onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
+              className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-amber-400"
+              title={resolvedTheme === 'dark' ? '라이트 모드로 전환' : '다크 모드로 전환'}
+              aria-label="화면 테마 전환"
+            >
+              {resolvedTheme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+
+            {!isDemo && (
                     <button
                       type="button"
                       disabled={trashLoading}
@@ -1539,7 +1563,9 @@ export default function App() {
           scrap={activeScrap}
           allTags={allTags}
           isDemo={isDemo}
-          suspendEscape={Boolean(exportScrap)}
+          fontSize={fontSize}
+          onCycleFontSize={cycleFontSize}
+          suspendEscape={Boolean(exportScrap || settingsOpen)}
           onClose={() => setActiveScrapId(null)}
           onSave={handleSaveScrap}
           onDelete={handleDeleteScrap}
@@ -1603,6 +1629,10 @@ export default function App() {
         <SettingsModal
           isDemo={isDemo}
           userEmail={session?.email ?? ''}
+          theme={theme}
+          fontSize={fontSize}
+          onChangeTheme={setTheme}
+          onChangeFontSize={setFontSize}
           onClose={() => setSettingsOpen(false)}
         />
       )}

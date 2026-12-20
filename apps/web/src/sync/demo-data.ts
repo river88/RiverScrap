@@ -249,7 +249,15 @@ export function saveDemoTrashedScraps(scraps: ScrapItem[]): void {
   localStorage.setItem(DEMO_TRASH_STORAGE_KEY, JSON.stringify(scraps));
 }
 
+const dynamicDemoBlobs = new Map<string, Blob>();
+
+export function registerDemoImageBlob(driveFileId: string, blob: Blob): void {
+  dynamicDemoBlobs.set(driveFileId, blob);
+}
+
 export function loadDemoImageBlob(driveFileId: string): Blob | null {
+  const dynamic = dynamicDemoBlobs.get(driveFileId);
+  if (dynamic) return dynamic;
   const factory = DEMO_IMAGE_BLOBS[driveFileId];
   return factory ? factory() : null;
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
+  ClipboardPlus,
   LayoutGrid,
   List,
   Loader2,
@@ -14,8 +15,12 @@ import {
 } from 'lucide-react';
 import {
   buildTagTree,
+  computeContentHash,
+  computeUrlHash,
   countOldDocBuckets,
+  createScrapId,
   deleteTagInList,
+  formatLocalIsoTimestamp,
   getEngagementScore,
   getOldDocBucket,
   isFrequentlyViewed,
@@ -23,8 +28,11 @@ import {
   matchesEngagementFilter,
   matchesTagFilter,
   mergeTagsInList,
+  normalizeTagList,
+  normalizeUrl,
   OLD_DOC_BUCKETS,
   renameTagInList,
+  type ScrapImage,
   type ScrapItem,
   type SourceType,
 } from '@riverscrap/shared';
@@ -32,6 +40,7 @@ import { clearSession, getStoredSession, type AuthSession } from './auth/oauth';
 import { AuthCallbackView } from './components/AuthCallbackView';
 import { ExportModal } from './components/ExportModal';
 import { LoginView } from './components/LoginView';
+import { NewScrapModal, type InitialPasteDraft } from './components/NewScrapModal';
 import { ScrapCard } from './components/ScrapCard';
 import { ScrapDetailModal } from './components/ScrapDetailModal';
 import { SettingsModal } from './components/SettingsModal';
@@ -41,17 +50,20 @@ import { clearAllCache, getAllCachedScraps, putCachedScrap } from './sync/db';
 import {
   loadDemoScraps,
   loadDemoTrashedScraps,
+  registerDemoImageBlob,
   resetDemoScraps,
   saveDemoScraps,
   saveDemoTrashedScraps,
 } from './sync/demo-data';
 import {
+  createDriveScrap,
   deleteDriveScrap,
   loadTrashedScrapsFromDrive,
   permanentlyDeleteDriveScrap,
   restoreDriveScrap,
   syncWithGoogleDrive,
   updateDriveScrap,
+  type NewScrapInput,
 } from './sync/sync-engine';
 
 type DatePreset = 'all' | 'today' | '7d' | '30d' | 'custom';
@@ -115,6 +127,8 @@ export default function App() {
   const [exportScrapId, setExportScrapId] = useState<string | null>(null);
   const [tagManagerOpen, setTagManagerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [newScrapOpen, setNewScrapOpen] = useState(false);
+  const [initialPasteDraft, setInitialPasteDraft] = useState<InitialPasteDraft | null>(null);
 
   const notify = useCallback((message: string) => {
     setToast(message);
@@ -161,6 +175,107 @@ export default function App() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isDemo, session, authRoute]);
+
+  // 목록 화면에서 바로 Ctrl+V / Cmd+V를 누르면 클립보드 내용으로 새 스크랩 모달을 즉시 오픈
+  useEffect(() => {
+    if (
+      authRoute !== 'none' ||
+      (!session && !isDemo) ||
+      newScrapOpen ||
+      activeScrapId ||
+      exportScrapId ||
+      tagManagerOpen ||
+      settingsOpen
+    ) {
+      return;
+    }
+
+    const handleGlobalPaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      const items = Array.from(e.clipboardData?.items ?? []);
+      const imageBlobs: Blob[] = [];
+      for (const item of items) {
+        if (item.type.startsWith('image/')) {
+          const file = item.getAsFile();
+          if (file) imageBlobs.push(file);
+        }
+      }
+      const text = e.clipboardData?.getData('text/plain')?.trim() ?? '';
+
+      if (imageBlobs.length > 0 || text) {
+        e.preventDefault();
+        setInitialPasteDraft({ text, imageBlobs });
+        setNewScrapOpen(true);
+      }
+    };
+
+    window.addEventListener('paste', handleGlobalPaste);
+    return () => window.removeEventListener('paste', handleGlobalPaste);
+  }, [
+    authRoute,
+    session,
+    isDemo,
+    newScrapOpen,
+    activeScrapId,
+    exportScrapId,
+    tagManagerOpen,
+    settingsOpen,
+  ]);
+
+  const handleCreateScrap = async (input: NewScrapInput) => {
+    if (isDemo) {
+      const now = new Date();
+      const id = createScrapId(now);
+      const createdAt = formatLocalIsoTimestamp(now);
+      const images: ScrapImage[] = input.imageBlobs.map((blob, idx) => {
+        const fakeId = `demo-paste-${id}-${idx + 1}`;
+        registerDemoImageBlob(fakeId, blob);
+        return {
+          filename: `${id}_${idx + 1}.webp`,
+          driveFileId: fakeId,
+          mimeType: blob.type || 'image/webp',
+          sizeBytes: blob.size,
+        };
+      });
+
+      const created: ScrapItem = {
+        id,
+        driveFileId: `demo-md-${id}`,
+        title: input.title,
+        createdAt,
+        updatedAt: createdAt,
+        sourceUrl: input.sourceUrl,
+        normalizedUrl: normalizeUrl(input.sourceUrl),
+        sourceType: input.sourceType,
+        tags: normalizeTagList(input.tags),
+        favorite: false,
+        urlHash: await computeUrlHash(input.sourceUrl),
+        contentHash: await computeContentHash(input.content),
+        images,
+        content: input.content,
+        memo: input.memo,
+      };
+
+      const next = [created, ...scraps];
+      setScraps(next);
+      saveDemoScraps(next);
+      notify('클립보드 스크랩을 데모 보관함에 저장했습니다.');
+      return;
+    }
+
+    const created = await createDriveScrap(input);
+    setScraps((prev) => [created, ...prev]);
+    notify('클립보드 스크랩을 Google Drive에 저장했습니다.');
+  };
 
   const handleSaveScrap = async (updated: ScrapItem) => {
     if (isDemo) {
@@ -656,6 +771,19 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => {
+                setInitialPasteDraft(null);
+                setNewScrapOpen(true);
+              }}
+              className="px-3 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors shrink-0"
+              title="새 스크랩 / 클립보드 붙여넣기 (Ctrl+V)"
+            >
+              <ClipboardPlus className="w-4 h-4" />
+              <span className="hidden sm:inline">새 스크랩</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setShowDateBar((v) => !v)}
               className={`p-2 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
                 showDateBar || datePreset !== 'all'
@@ -1048,7 +1176,21 @@ export default function App() {
         />
       )}
 
-      {/* 설정 모달 (저장소 정보 · PC 확장 프로그램 다운로드) */}
+      {/* 새 스크랩 / 클립보드 붙여넣기 모달 */}
+      {newScrapOpen && (
+        <NewScrapModal
+          initialDraft={initialPasteDraft}
+          allTags={allTags}
+          onClose={() => {
+            setNewScrapOpen(false);
+            setInitialPasteDraft(null);
+          }}
+          onCreate={handleCreateScrap}
+          onNotify={notify}
+        />
+      )}
+
+      {/* 설정 모달 (저장소 정보 · 단축키 안내 · PC 확장 프로그램 다운로드) */}
       {settingsOpen && (
         <SettingsModal
           isDemo={isDemo}

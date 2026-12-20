@@ -1,9 +1,19 @@
 import {
+  computeContentHash,
+  computeUrlHash,
+  createScrapId,
+  extractYearMonth,
+  formatLocalIsoTimestamp,
   GoogleDriveClient,
+  normalizeTagList,
+  normalizeUrl,
   parseScrapMarkdown,
+  type ScrapImage,
   type ScrapItem,
+  type SourceType,
 } from '@riverscrap/shared';
 import { getValidAccessToken } from '../auth/oauth';
+import { optimizeBrowserImage } from './image-optimizer';
 import {
   deleteCachedScrap,
   getAllCachedScraps,
@@ -80,6 +90,81 @@ export async function updateDriveScrap(scrap: ScrapItem): Promise<ScrapItem> {
   const saved = await driveClient.saveScrap(updated);
   const finalItem: ScrapItem = {
     ...updated,
+    driveFileId: saved.driveFileId,
+    driveModifiedTime: saved.modifiedTime,
+  };
+  await putCachedScrap(finalItem);
+  return finalItem;
+}
+
+export interface NewScrapInput {
+  title: string;
+  content: string;
+  sourceUrl: string;
+  sourceType: SourceType;
+  tags: string[];
+  memo: string;
+  imageBlobs: Blob[];
+}
+
+/**
+ * 웹 뷰어(클립보드 붙여넣기 / 새 스크랩)에서 신규 스크랩과 이미지를 최적화해 Google Drive에 저장합니다.
+ */
+export async function createDriveScrap(input: NewScrapInput): Promise<ScrapItem> {
+  const now = new Date();
+  const scrapId = createScrapId(now);
+  const createdAt = formatLocalIsoTimestamp(now);
+  const yearMonth = extractYearMonth(createdAt);
+  const normalizedUrl = normalizeUrl(input.sourceUrl);
+  const urlHash = await computeUrlHash(input.sourceUrl);
+  const tags = normalizeTagList(input.tags);
+
+  const optimizedImages = await Promise.all(
+    input.imageBlobs.map((blob) => optimizeBrowserImage(blob)),
+  );
+
+  const uploadedImages: ScrapImage[] = await Promise.all(
+    optimizedImages.map(async (opt, idx) => {
+      const filename = `${scrapId}_${idx + 1}.${opt.extension}`;
+      const driveFileId = await driveClient.uploadImage(yearMonth, filename, opt.blob, opt.mimeType);
+      // 방금 올린 이미지를 로컬 IndexedDB에도 바로 캐싱해 즉시 표시
+      await putCachedImage(driveFileId, opt.blob);
+      return {
+        filename,
+        driveFileId,
+        width: opt.width,
+        height: opt.height,
+        mimeType: opt.mimeType,
+        sizeBytes: opt.blob.size,
+      };
+    }),
+  );
+
+  const contentHash = await computeContentHash(
+    input.content,
+    optimizedImages.map((o) => o.hash),
+  );
+
+  const scrap: ScrapItem = {
+    id: scrapId,
+    title: input.title.trim() || '클립보드 스크랩',
+    createdAt,
+    updatedAt: createdAt,
+    sourceUrl: input.sourceUrl.trim(),
+    normalizedUrl,
+    sourceType: input.sourceType,
+    tags,
+    favorite: false,
+    urlHash,
+    contentHash,
+    images: uploadedImages,
+    content: input.content.trim(),
+    memo: input.memo.trim(),
+  };
+
+  const saved = await driveClient.saveScrap(scrap);
+  const finalItem: ScrapItem = {
+    ...scrap,
     driveFileId: saved.driveFileId,
     driveModifiedTime: saved.modifiedTime,
   };

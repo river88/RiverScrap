@@ -414,6 +414,7 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, sender, sendRes
         email: state.authSession?.email ?? null,
         settings,
         recentScraps: state.recentScraps ?? [],
+        recentTags: state.recentTags ?? [],
       });
     });
     return true;

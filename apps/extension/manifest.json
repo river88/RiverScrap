@@ -25,7 +25,8 @@
     "activeTab",
     "contextMenus",
     "scripting",
-    "tabs"
+    "tabs",
+    "clipboardRead"
   ],
   "host_permissions": [
     "<all_urls>"

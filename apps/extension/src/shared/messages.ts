@@ -29,6 +29,8 @@ export interface AuthSession {
 export interface ExtensionSettings {
   appUrl: string;
   showSelectionButton: boolean;
+  /** 팝오버/팝업에 항상 최우선으로 표시되는 고정 즐겨찾기 태그 */
+  pinnedTags: string[];
 }
 
 export interface RecentScrapSummary {

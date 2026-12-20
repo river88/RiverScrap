@@ -8,6 +8,7 @@ import { openPreviewPopover } from './popover';
 import { initSelectionQuickButton } from './selection-button';
 
 let showSelectionButton = true;
+let pinnedTags: string[] = [];
 let recentTags: string[] = [];
 
 // 초기 설정 및 최근 태그 로드
@@ -15,6 +16,9 @@ chrome.storage.local.get(['settings', 'recentTags'], (data) => {
   const settings = data.settings as Partial<ExtensionSettings> | undefined;
   if (typeof settings?.showSelectionButton === 'boolean') {
     showSelectionButton = settings.showSelectionButton;
+  }
+  if (Array.isArray(settings?.pinnedTags)) {
+    pinnedTags = settings.pinnedTags;
   }
   if (Array.isArray(data.recentTags)) {
     recentTags = data.recentTags as string[];
@@ -27,6 +31,9 @@ chrome.storage.onChanged.addListener((changes) => {
     if (typeof next.showSelectionButton === 'boolean') {
       showSelectionButton = next.showSelectionButton;
     }
+    if (Array.isArray(next.pinnedTags)) {
+      pinnedTags = next.pinnedTags;
+    }
   }
   if (changes.recentTags?.newValue) {
     recentTags = changes.recentTags.newValue as string[];
@@ -34,7 +41,7 @@ chrome.storage.onChanged.addListener((changes) => {
 });
 
 const openWithDraft = (draft: ScrapDraft) => {
-  openPreviewPopover(draft, recentTags);
+  openPreviewPopover(draft, recentTags, pinnedTags);
 };
 
 // 텍스트 드래그 퀵 버튼 초기화

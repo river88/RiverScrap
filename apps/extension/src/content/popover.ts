@@ -21,7 +21,11 @@ export function closePreviewPopover(): void {
  * - 불필요한 이미지 썸네일 1클릭(×) 제외
  * - 기존 태그 추천 + Enter / Ctrl+Enter 빠른 저장 + ESC 닫기
  */
-export function openPreviewPopover(draft: ScrapDraft, recentTags: string[] = []): void {
+export function openPreviewPopover(
+  draft: ScrapDraft,
+  recentTags: string[] = [],
+  initialPinnedTags: string[] = [],
+): void {
   closePreviewPopover();
 
   const host = document.createElement('div');
@@ -32,6 +36,7 @@ export function openPreviewPopover(draft: ScrapDraft, recentTags: string[] = [])
 
   let images: ScrapDraftImage[] = [...draft.images];
   let tags: string[] = normalizeTagList(draft.tags ?? []);
+  let pinned: string[] = normalizeTagList(initialPinnedTags);
 
   shadow.innerHTML = `
     <style>
@@ -205,6 +210,25 @@ export function openPreviewPopover(draft: ScrapDraft, recentTags: string[] = [])
         cursor: pointer;
       }
       .suggest-chip:hover { border-color: #38bdf8; color: #fff; }
+      .suggest-chip.pinned {
+        border-color: rgba(251, 191, 36, 0.45);
+        background: rgba(245, 158, 11, 0.14);
+        color: #fde68a;
+      }
+      .suggest-chip.pinned:hover {
+        border-color: #fbbf24;
+        background: rgba(245, 158, 11, 0.25);
+        color: #fff;
+      }
+      .pin-toggle {
+        border: none;
+        background: transparent;
+        color: #94a3b8;
+        cursor: pointer;
+        padding: 0 2px;
+        font-size: 11px;
+      }
+      .pin-toggle.active { color: #fbbf24; }
       .footer {
         display: flex;
         align-items: center;
@@ -328,12 +352,35 @@ export function openPreviewPopover(draft: ScrapDraft, recentTags: string[] = [])
     });
   };
 
+  const togglePinTag = (tag: string) => {
+    const nextPinned = pinned.includes(tag)
+      ? pinned.filter((t) => t !== tag)
+      : normalizeTagList([...pinned, tag]).slice(0, 12);
+    pinned = nextPinned;
+    chrome.runtime.sendMessage({
+      type: 'UPDATE_SETTINGS',
+      patch: { pinnedTags: nextPinned },
+    });
+    renderTags();
+  };
+
   const renderTags = () => {
     tagsWrap.innerHTML = '';
     for (const tag of tags) {
       const chip = document.createElement('span');
       chip.className = 'tag-chip';
-      chip.textContent = `#${tag}`;
+
+      const isPinned = pinned.includes(tag);
+      const pinBtn = document.createElement('button');
+      pinBtn.type = 'button';
+      pinBtn.className = `pin-toggle${isPinned ? ' active' : ''}`;
+      pinBtn.textContent = isPinned ? '★' : '☆';
+      pinBtn.title = isPinned ? '고정 즐겨찾기 해제' : '즐겨찾기 태그로 고정';
+      pinBtn.addEventListener('click', () => togglePinTag(tag));
+
+      const label = document.createElement('span');
+      label.textContent = `#${tag}`;
+
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.textContent = '×';
@@ -341,13 +388,34 @@ export function openPreviewPopover(draft: ScrapDraft, recentTags: string[] = [])
         tags = tags.filter((t) => t !== tag);
         renderTags();
       });
+
+      chip.appendChild(pinBtn);
+      chip.appendChild(label);
       chip.appendChild(btn);
       tagsWrap.appendChild(chip);
     }
 
     suggestRow.innerHTML = '';
-    const suggestions = recentTags.filter((t) => !tags.includes(t)).slice(0, 6);
-    for (const sug of suggestions) {
+    // 1) 고정 즐겨찾기 태그 최우선 표시
+    const pinnedSuggestions = pinned.filter((t) => !tags.includes(t));
+    for (const sug of pinnedSuggestions) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'suggest-chip pinned';
+      btn.textContent = `★ ${sug}`;
+      btn.title = '고정 즐겨찾기 태그 원클릭 추가';
+      btn.addEventListener('click', () => {
+        tags = normalizeTagList([...tags, sug]);
+        renderTags();
+      });
+      suggestRow.appendChild(btn);
+    }
+
+    // 2) 최근 사용 태그 보강 표시
+    const recentSuggestions = recentTags
+      .filter((t) => !tags.includes(t) && !pinned.includes(t))
+      .slice(0, Math.max(0, 8 - pinnedSuggestions.length));
+    for (const sug of recentSuggestions) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'suggest-chip';

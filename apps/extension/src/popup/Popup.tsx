@@ -49,6 +49,7 @@ export default function Popup() {
   const [state, setState] = useState<PopupState | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [appUrlInput, setAppUrlInput] = useState('');
+  const [pinnedTagInput, setPinnedTagInput] = useState('');
   const [savedNotice, setSavedNotice] = useState(false);
 
   // 클립보드 스크랩 모드 상태
@@ -229,8 +230,11 @@ export default function Popup() {
 
   // 클립보드 미리보기 & 저장 화면
   if (clipDraft) {
-    const suggestions = (state?.recentTags ?? [])
-      .filter((t) => !clipTags.includes(t))
+    const pinnedSuggestions = (state?.settings.pinnedTags ?? []).filter(
+      (t) => !clipTags.includes(t),
+    );
+    const recentSuggestions = (state?.recentTags ?? [])
+      .filter((t) => !clipTags.includes(t) && !pinnedSuggestions.includes(t))
       .slice(0, 5);
 
     return (
@@ -351,9 +355,19 @@ export default function Popup() {
             placeholder="예: 개발/AI (비워두고 Enter 시 즉시 저장)"
             className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white focus:outline-none focus:border-sky-500"
           />
-          {suggestions.length > 0 && (
+          {(pinnedSuggestions.length > 0 || recentSuggestions.length > 0) && (
             <div className="flex flex-wrap gap-1">
-              {suggestions.map((sug) => (
+              {pinnedSuggestions.map((sug) => (
+                <button
+                  key={`pin-${sug}`}
+                  type="button"
+                  onClick={() => setClipTags((prev) => normalizeTagList([...prev, sug]))}
+                  className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 hover:border-amber-400 text-[10px] text-amber-200"
+                >
+                  ★ {sug}
+                </button>
+              ))}
+              {recentSuggestions.map((sug) => (
                 <button
                   key={sug}
                   type="button"
@@ -501,27 +515,96 @@ export default function Popup() {
         )}
       </div>
 
-      {/* 설정 패널 (Vercel 주소 변경) */}
+      {/* 설정 패널 (Vercel 주소 & 고정 즐겨찾기 태그 관리) */}
       {showSettings && (
-        <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 space-y-2">
-          <label className="block text-[11px] text-slate-400">
-            RiverScrap 웹 주소 (Vercel URL)
-          </label>
-          <div className="flex gap-1.5">
-            <input
-              type="text"
-              value={appUrlInput}
-              onChange={(e) => setAppUrlInput(e.target.value)}
-              placeholder="https://riverscrap.vercel.app"
-              className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-sky-500"
-            />
-            <button
-              type="button"
-              onClick={() => updateSettings({ appUrl: appUrlInput.trim() })}
-              className="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-white text-xs font-semibold inline-flex items-center gap-1"
-            >
-              {savedNotice ? <Check className="w-3.5 h-3.5" /> : '저장'}
-            </button>
+        <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
+          <div className="space-y-1.5">
+            <label className="block text-[11px] text-slate-400">
+              RiverScrap 웹 주소 (Vercel URL)
+            </label>
+            <div className="flex gap-1.5">
+              <input
+                type="text"
+                value={appUrlInput}
+                onChange={(e) => setAppUrlInput(e.target.value)}
+                placeholder="https://riverscrap.vercel.app"
+                className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-sky-500"
+              />
+              <button
+                type="button"
+                onClick={() => updateSettings({ appUrl: appUrlInput.trim() })}
+                className="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-white text-xs font-semibold inline-flex items-center gap-1"
+              >
+                {savedNotice ? <Check className="w-3.5 h-3.5" /> : '저장'}
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-1.5 pt-2 border-t border-slate-800">
+            <label className="block text-[11px] text-amber-300 font-medium">
+              ★ 고정 즐겨찾기 태그 (팝오버 원클릭 태깅)
+            </label>
+            {(state?.settings.pinnedTags ?? []).length > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {(state?.settings.pinnedTags ?? []).map((tag) => (
+                  <span
+                    key={tag}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/35 text-[11px] text-amber-200"
+                  >
+                    ★ {tag}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateSettings({
+                          pinnedTags: (state?.settings.pinnedTags ?? []).filter((t) => t !== tag),
+                        })
+                      }
+                      className="hover:text-white"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+            <div className="flex gap-1.5">
+              <input
+                type="text"
+                value={pinnedTagInput}
+                onChange={(e) => setPinnedTagInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    const clean = normalizeTag(pinnedTagInput);
+                    if (clean) {
+                      updateSettings({
+                        pinnedTags: normalizeTagList([
+                          ...(state?.settings.pinnedTags ?? []),
+                          clean,
+                        ]),
+                      });
+                      setPinnedTagInput('');
+                    }
+                  }
+                }}
+                placeholder="예: 개발/AI, 투자, 맛집"
+                className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-amber-400"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const clean = normalizeTag(pinnedTagInput);
+                  if (!clean) return;
+                  updateSettings({
+                    pinnedTags: normalizeTagList([...(state?.settings.pinnedTags ?? []), clean]),
+                  });
+                  setPinnedTagInput('');
+                }}
+                className="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 text-xs font-semibold"
+              >
+                추가
+              </button>
+            </div>
           </div>
         </div>
       )}

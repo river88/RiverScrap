@@ -55,6 +55,7 @@ async function getSettings(): Promise<ExtensionSettings> {
   return {
     appUrl: (settings?.appUrl || DEFAULT_APP_URL).replace(/\/+$/, ''),
     showSelectionButton: settings?.showSelectionButton ?? true,
+    pinnedTags: normalizeTagList(settings?.pinnedTags ?? []),
   };
 }
 
@@ -425,6 +426,10 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, sender, sendRes
       const next: ExtensionSettings = {
         appUrl: (message.patch.appUrl ?? current.appUrl).replace(/\/+$/, ''),
         showSelectionButton: message.patch.showSelectionButton ?? current.showSelectionButton,
+        pinnedTags:
+          message.patch.pinnedTags !== undefined
+            ? normalizeTagList(message.patch.pinnedTags).slice(0, 12)
+            : current.pinnedTags,
       };
       await chrome.storage.local.set({ settings: next });
       sendResponse({ ok: true, settings: next });

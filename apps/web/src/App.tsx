@@ -71,6 +71,7 @@ import {
 } from './sync/sync-engine';
 
 type DatePreset = 'all' | 'today' | '7d' | '30d' | 'custom';
+type SortOrder = 'newest' | 'oldest' | 'views' | 'shares';
 
 function formatKoreanDateHeading(ymd: string): string {
   const [y, m, d] = ymd.split('-');
@@ -107,6 +108,8 @@ export default function App() {
   // 필터 및 뷰 상태
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [selection, setSelection] = useState<SidebarSelection>({ type: 'all' });
+  const [extraTags, setExtraTags] = useState<string[]>([]);
+  const [sortOrder, setSortOrder] = useState<SortOrder>('newest');
   const [selectedSource, setSelectedSource] = useState<SourceType | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [datePreset, setDatePreset] = useState<DatePreset>('all');
@@ -727,6 +730,11 @@ export default function App() {
         if (selection.bucket !== 'all' && bucket !== selection.bucket) return false;
       }
 
+      // 다중 태그 교집합(AND) 필터
+      for (const reqTag of extraTags) {
+        if (!matchesTagFilter(item.tags, reqTag)) return false;
+      }
+
       if (selectedSource !== 'all' && item.sourceType !== selectedSource) {
         return false;
       }
@@ -757,7 +765,20 @@ export default function App() {
       return true;
     });
 
-    // '자주 찾는 문서' 선택 시 활용도(공유·조회수) 높은 순으로 정렬
+    // 정렬 적용 ('자주 찾는 문서' 기본값 또는 사용자 선택 정렬)
+    if (sortOrder === 'views') {
+      return [...list].sort(
+        (a, b) => (b.viewCount ?? 0) - (a.viewCount ?? 0) || b.createdAt.localeCompare(a.createdAt),
+      );
+    }
+    if (sortOrder === 'shares') {
+      return [...list].sort(
+        (a, b) => (b.shareCount ?? 0) - (a.shareCount ?? 0) || b.createdAt.localeCompare(a.createdAt),
+      );
+    }
+    if (sortOrder === 'oldest') {
+      return [...list].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    }
     if (selection.type === 'engagement') {
       return [...list].sort((a, b) => {
         if (selection.filter === 'frequent') {
@@ -774,10 +795,12 @@ export default function App() {
       });
     }
 
-    return list;
+    return [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }, [
     scraps,
     selection,
+    extraTags,
+    sortOrder,
     selectedSource,
     searchQuery,
     datePreset,
@@ -785,7 +808,7 @@ export default function App() {
     customEndDate,
   ]);
 
-  // 날짜별 타임라인 그룹핑
+  // 날짜별 타임라인 그룹핑 (최신순/오래된순 정렬 방향 반영)
   const groupedByDate = useMemo(() => {
     const map = new Map<string, ScrapItem[]>();
     for (const item of filteredScraps) {
@@ -794,8 +817,10 @@ export default function App() {
       list.push(item);
       map.set(ymd, list);
     }
-    return Array.from(map.entries()).sort(([a], [b]) => b.localeCompare(a));
-  }, [filteredScraps]);
+    return Array.from(map.entries()).sort(([a], [b]) =>
+      sortOrder === 'oldest' ? a.localeCompare(b) : b.localeCompare(a),
+    );
+  }, [filteredScraps, sortOrder]);
 
   const activeScrap = useMemo(
     () => scraps.find((s) => s.id === activeScrapId) ?? null,
@@ -858,9 +883,18 @@ export default function App() {
 
   const hasActiveFilter =
     selection.type !== 'all' ||
+    extraTags.length > 0 ||
+    sortOrder !== 'newest' ||
     selectedSource !== 'all' ||
     datePreset !== 'all' ||
     Boolean(searchQuery);
+
+  const toggleExtraTag = (tagPath: string) => {
+    if (selection.type === 'tag' && selection.tagPath === tagPath) return;
+    setExtraTags((prev) =>
+      prev.includes(tagPath) ? prev.filter((t) => t !== tagPath) : [...prev, tagPath],
+    );
+  };
 
   return (
     <div className="min-h-dvh bg-slate-950 text-slate-100 flex">
@@ -877,8 +911,17 @@ export default function App() {
         trashCount={trashLoaded || isDemo ? trashedScraps.length : null}
         tagTree={tagTree}
         selection={selection}
+        extraTags={extraTags}
         selectedSource={selectedSource}
-        onSelect={setSelection}
+        onSelect={(next) => {
+          setSelection(next);
+          if (next.type === 'tag') {
+            setExtraTags((prev) => prev.filter((t) => t !== next.tagPath));
+          } else if (next.type === 'trash' || next.type === 'untagged') {
+            setExtraTags([]);
+          }
+        }}
+        onToggleExtraTag={toggleExtraTag}
         onSelectSource={setSelectedSource}
         onOpenTagManager={() => setTagManagerOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
@@ -1203,7 +1246,19 @@ export default function App() {
                   <p className="text-xs text-slate-500 mt-0.5">{filteredScraps.length}개의 스크랩</p>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <select
+                    value={sortOrder}
+                    onChange={(e) => setSortOrder(e.target.value as SortOrder)}
+                    aria-label="정렬 기준"
+                    className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-200 focus:outline-none focus:border-sky-500"
+                  >
+                    <option value="newest">최신순</option>
+                    <option value="oldest">오래된순</option>
+                    <option value="views">조회 많은 순</option>
+                    <option value="shares">공유 많은 순</option>
+                  </select>
+
                   {filteredScraps.length > 0 && (
                     <button
                       type="button"
@@ -1227,6 +1282,8 @@ export default function App() {
                       type="button"
                       onClick={() => {
                         setSelection({ type: 'all' });
+                        setExtraTags([]);
+                        setSortOrder('newest');
                         setSelectedSource('all');
                         setDatePreset('all');
                         setSearchQuery('');
@@ -1238,6 +1295,61 @@ export default function App() {
                   )}
                 </div>
               </div>
+
+              {/* 다중 태그 교집합(AND) 필터 바 */}
+              {allTags.length > 0 && selection.type !== 'untagged' && (
+                <div className="mb-4 flex items-center gap-1.5 flex-wrap text-xs">
+                  {selection.type === 'tag' && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sky-500/20 border border-sky-500/35 text-sky-300 font-medium">
+                      #{selection.tagPath}
+                    </span>
+                  )}
+                  {extraTags.map((tag) => (
+                    <span
+                      key={tag}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-500/20 border border-indigo-500/35 text-indigo-200 font-medium"
+                    >
+                      <span className="text-[10px] text-indigo-400">AND</span> #{tag}
+                      <button
+                        type="button"
+                        onClick={() => toggleExtraTag(tag)}
+                        className="hover:text-white"
+                        aria-label={`${tag} 필터 제거`}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+
+                  {allTags.filter(
+                    (t) =>
+                      !extraTags.includes(t) &&
+                      !(selection.type === 'tag' && selection.tagPath === t),
+                  ).length > 0 && (
+                    <select
+                      value=""
+                      onChange={(e) => {
+                        if (e.target.value) toggleExtraTag(e.target.value);
+                      }}
+                      aria-label="교집합 태그 추가"
+                      className="px-2.5 py-1 rounded-full bg-slate-900 border border-slate-800 hover:border-slate-700 text-xs text-slate-400 focus:outline-none focus:border-sky-500"
+                    >
+                      <option value="">+ 태그 교집합 (AND)</option>
+                      {allTags
+                        .filter(
+                          (t) =>
+                            !extraTags.includes(t) &&
+                            !(selection.type === 'tag' && selection.tagPath === t),
+                        )
+                        .map((tag) => (
+                          <option key={tag} value={tag}>
+                            #{tag}
+                          </option>
+                        ))}
+                    </select>
+                  )}
+                </div>
+              )}
 
               {/* 다중 선택 일괄 정리 액션 바 */}
               {selectionMode && (
@@ -1350,8 +1462,8 @@ export default function App() {
                 검색어나 날짜·분류 필터를 조정하거나 크롬/웨일 확장에서 새 글을 스크랩해 보세요.
               </p>
             </div>
-          ) : selection.type === 'engagement' ? (
-            // 자주 찾는 문서는 활용도 순 랭킹으로 바로 표시
+          ) : selection.type === 'engagement' || sortOrder === 'views' || sortOrder === 'shares' ? (
+            // 자주 찾는 문서 / 조회·공유순 정렬은 랭킹 리스트로 바로 표시
             <div
               className={
                 viewMode === 'grid'

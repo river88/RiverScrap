@@ -10,6 +10,7 @@ import {
   FolderOpen,
   Inbox,
   LogOut,
+  Plus,
   RotateCcw,
   Settings,
   Settings2,
@@ -51,8 +52,10 @@ interface SidebarProps {
   trashCount: number | null;
   tagTree: TagTreeNode[];
   selection: SidebarSelection;
+  extraTags: string[];
   selectedSource: SourceType | 'all';
   onSelect: (selection: SidebarSelection) => void;
+  onToggleExtraTag: (tagPath: string) => void;
   onSelectSource: (source: SourceType | 'all') => void;
   onOpenTagManager: () => void;
   onOpenSettings: () => void;
@@ -82,8 +85,10 @@ export function Sidebar({
   trashCount,
   tagTree,
   selection,
+  extraTags,
   selectedSource,
   onSelect,
+  onToggleExtraTag,
   onSelectSource,
   onOpenTagManager,
   onOpenSettings,
@@ -124,12 +129,13 @@ export function Sidebar({
     const hasChildren = node.children.length > 0;
     const isExpanded = expandedPaths.has(node.fullPath);
     const isSelected = selection.type === 'tag' && selection.tagPath === node.fullPath;
+    const isExtraActive = extraTags.includes(node.fullPath);
 
     return (
       <div key={node.fullPath}>
         <div
           className={`group flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm cursor-pointer transition-colors ${
-            isSelected
+            isSelected || isExtraActive
               ? 'bg-sky-500/20 text-sky-300 font-medium'
               : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
           }`}
@@ -152,13 +158,31 @@ export function Sidebar({
             <span className="w-4.5" />
           )}
 
-          {isSelected || (hasChildren && isExpanded) ? (
+          {isSelected || isExtraActive || (hasChildren && isExpanded) ? (
             <FolderOpen className="w-4 h-4 shrink-0 text-sky-400" />
           ) : (
             <Folder className="w-4 h-4 shrink-0 text-slate-400 group-hover:text-sky-400" />
           )}
 
           <span className="truncate flex-1">{node.name}</span>
+          {!isSelected && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleExtraTag(node.fullPath);
+              }}
+              className={`p-0.5 rounded transition-opacity ${
+                isExtraActive
+                  ? 'opacity-100 bg-sky-500 text-white'
+                  : 'opacity-0 group-hover:opacity-100 text-slate-400 hover:text-sky-300 hover:bg-slate-700/80'
+              }`}
+              title="AND 교집합 필터에 추가/제거"
+              aria-label={`${node.fullPath} 교집합 필터 토글`}
+            >
+              <Plus className="w-3 h-3" />
+            </button>
+          )}
           <span className="text-xs text-slate-500 tabular-nums">{node.totalCount}</span>
         </div>
 

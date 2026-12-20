@@ -1,4 +1,4 @@
-import { Camera, Eye, FileText, Globe, Image as ImageIcon, Newspaper, Share2, Star, StickyNote } from 'lucide-react';
+import { Camera, Check, Eye, FileText, Globe, Image as ImageIcon, Newspaper, Share2, Star, StickyNote } from 'lucide-react';
 import type { ScrapItem, SourceType } from '@riverscrap/shared';
 import { DriveImage } from './DriveImage';
 
@@ -6,6 +6,9 @@ interface ScrapCardProps {
   scrap: ScrapItem;
   isDemo: boolean;
   viewMode: 'grid' | 'list';
+  selectionMode?: boolean;
+  selected?: boolean;
+  onToggleSelect?: (scrap: ScrapItem) => void;
   onOpen: (scrap: ScrapItem) => void;
   onToggleFavorite: (scrap: ScrapItem) => void;
   onClickTag: (tag: string) => void;
@@ -29,6 +32,9 @@ export function ScrapCard({
   scrap,
   isDemo,
   viewMode,
+  selectionMode = false,
+  selected = false,
+  onToggleSelect,
   onOpen,
   onToggleFavorite,
   onClickTag,
@@ -38,12 +44,37 @@ export function ScrapCard({
   const SourceIcon = source.icon;
   const firstImage = scrap.images[0];
 
+  const handleCardClick = () => {
+    if (selectionMode && onToggleSelect) {
+      onToggleSelect(scrap);
+    } else {
+      onOpen(scrap);
+    }
+  };
+
   if (viewMode === 'list') {
     return (
       <article
-        onClick={() => onOpen(scrap)}
-        className="group flex items-start gap-3.5 p-3.5 rounded-xl bg-slate-900/90 border border-slate-800 hover:border-sky-500/50 cursor-pointer transition-all"
+        onClick={handleCardClick}
+        className={`group flex items-start gap-3.5 p-3.5 rounded-xl bg-slate-900/90 border cursor-pointer transition-all ${
+          selected
+            ? 'border-sky-500 bg-sky-500/10 ring-1 ring-sky-500/40'
+            : 'border-slate-800 hover:border-sky-500/50'
+        }`}
       >
+        {selectionMode && (
+          <div className="pt-1 shrink-0">
+            <span
+              className={`w-5 h-5 rounded-md border flex items-center justify-center transition-colors ${
+                selected
+                  ? 'bg-sky-500 border-sky-400 text-white'
+                  : 'border-slate-600 bg-slate-950 text-transparent'
+              }`}
+            >
+              <Check className="w-3.5 h-3.5" />
+            </span>
+          </div>
+        )}
         {firstImage && (
           <div className="relative w-20 h-20 rounded-lg overflow-hidden shrink-0 bg-slate-800">
             <DriveImage
@@ -137,9 +168,24 @@ export function ScrapCard({
 
   return (
     <article
-      onClick={() => onOpen(scrap)}
-      className="group flex flex-col rounded-2xl bg-slate-900/90 border border-slate-800 hover:border-sky-500/50 overflow-hidden cursor-pointer transition-all shadow-sm hover:shadow-lg hover:shadow-sky-950/30"
+      onClick={handleCardClick}
+      className={`relative group flex flex-col rounded-2xl bg-slate-900/90 border overflow-hidden cursor-pointer transition-all shadow-sm hover:shadow-lg hover:shadow-sky-950/30 ${
+        selected
+          ? 'border-sky-500 bg-sky-500/10 ring-1 ring-sky-500/40'
+          : 'border-slate-800 hover:border-sky-500/50'
+      }`}
     >
+      {selectionMode && (
+        <span
+          className={`absolute top-2.5 left-2.5 z-10 w-5 h-5 rounded-md border flex items-center justify-center transition-colors shadow ${
+            selected
+              ? 'bg-sky-500 border-sky-400 text-white'
+              : 'border-slate-500 bg-slate-950/85 text-transparent'
+          }`}
+        >
+          <Check className="w-3.5 h-3.5" />
+        </span>
+      )}
       {firstImage && (
         <div className="relative aspect-[16/9] w-full bg-slate-800 overflow-hidden">
           <DriveImage

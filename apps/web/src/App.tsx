@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
+  CheckSquare,
   ClipboardPlus,
   LayoutGrid,
   List,
@@ -10,6 +11,8 @@ import {
   RotateCcw,
   Search,
   Sparkles,
+  Star,
+  Tag,
   Trash2,
   X,
 } from 'lucide-react';
@@ -28,6 +31,7 @@ import {
   matchesEngagementFilter,
   matchesTagFilter,
   mergeTagsInList,
+  normalizeTag,
   normalizeTagList,
   normalizeUrl,
   OLD_DOC_BUCKETS,
@@ -129,6 +133,13 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [newScrapOpen, setNewScrapOpen] = useState(false);
   const [initialPasteDraft, setInitialPasteDraft] = useState<InitialPasteDraft | null>(null);
+
+  // 다중 선택 일괄 정리 모드 상태
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkTagInput, setBulkTagInput] = useState('');
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [confirmBulkTrash, setConfirmBulkTrash] = useState(false);
 
   const notify = useCallback((message: string) => {
     setToast(message);
@@ -388,7 +399,161 @@ export default function App() {
     }
     setConfirmEmptyTrash(false);
     setConfirmPermDeleteId(null);
+    if (selection.type === 'trash') {
+      setSelectionMode(false);
+      setSelectedIds(new Set());
+      setConfirmBulkTrash(false);
+    }
   }, [selection.type, isDemo, session, authRoute, loadTrash]);
+
+  useEffect(() => {
+    if (!selectionMode) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setSelectionMode(false);
+        setSelectedIds(new Set());
+        setConfirmBulkTrash(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectionMode]);
+
+  const toggleSelectScrap = (scrap: ScrapItem) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(scrap.id)) next.delete(scrap.id);
+      else next.add(scrap.id);
+      return next;
+    });
+  };
+
+  const exitSelectionMode = () => {
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+    setBulkTagInput('');
+    setConfirmBulkTrash(false);
+  };
+
+  const handleBulkAddTag = async (rawTag: string) => {
+    const clean = normalizeTag(rawTag);
+    if (!clean || selectedIds.size === 0) return;
+
+    const targets = scraps.filter((s) => selectedIds.has(s.id) && !s.tags.includes(clean));
+    if (targets.length === 0) {
+      notify(`선택한 항목에 이미 #${clean} 태그가 있습니다.`);
+      setBulkTagInput('');
+      return;
+    }
+
+    setBulkBusy(true);
+    try {
+      const updatedMap = new Map<string, ScrapItem>();
+      for (const item of targets) {
+        const nextItem: ScrapItem = {
+          ...item,
+          tags: normalizeTagList([...item.tags, clean]),
+          updatedAt: new Date().toISOString(),
+        };
+        if (isDemo) {
+          updatedMap.set(item.id, nextItem);
+        } else {
+          const saved = await updateDriveScrap(nextItem);
+          updatedMap.set(item.id, saved);
+        }
+      }
+
+      setScraps((prev) => {
+        const next = prev.map((s) => updatedMap.get(s.id) ?? s);
+        if (isDemo) saveDemoScraps(next);
+        return next;
+      });
+      setBulkTagInput('');
+      notify(`${targets.length}건에 #${clean} 태그를 추가했습니다.`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '일괄 태그 추가에 실패했습니다.');
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleBulkFavorite = async () => {
+    if (selectedIds.size === 0) return;
+    const targets = scraps.filter((s) => selectedIds.has(s.id));
+    // 모두 즐겨찾기 상태면 일괄 해제, 아니면 일괄 즐겨찾기 설정
+    const nextFav = targets.some((s) => !s.favorite);
+    const toChange = targets.filter((s) => s.favorite !== nextFav);
+    if (toChange.length === 0) return;
+
+    setBulkBusy(true);
+    try {
+      const updatedMap = new Map<string, ScrapItem>();
+      for (const item of toChange) {
+        const nextItem: ScrapItem = {
+          ...item,
+          favorite: nextFav,
+          updatedAt: new Date().toISOString(),
+        };
+        if (isDemo) {
+          updatedMap.set(item.id, nextItem);
+        } else {
+          const saved = await updateDriveScrap(nextItem);
+          updatedMap.set(item.id, saved);
+        }
+      }
+
+      setScraps((prev) => {
+        const next = prev.map((s) => updatedMap.get(s.id) ?? s);
+        if (isDemo) saveDemoScraps(next);
+        return next;
+      });
+      notify(
+        nextFav
+          ? `${toChange.length}건을 즐겨찾기에 추가했습니다.`
+          : `${toChange.length}건의 즐겨찾기를 해제했습니다.`,
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '일괄 즐겨찾기 변경에 실패했습니다.');
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleBulkTrash = async () => {
+    setConfirmBulkTrash(false);
+    if (selectedIds.size === 0) return;
+    const targets = scraps.filter((s) => selectedIds.has(s.id));
+    if (targets.length === 0) return;
+
+    setBulkBusy(true);
+    try {
+      if (!isDemo) {
+        for (const item of targets) {
+          await deleteDriveScrap(item);
+        }
+      }
+
+      const idSet = new Set(targets.map((t) => t.id));
+      const nextScraps = scraps.filter((s) => !idSet.has(s.id));
+      const nextTrash = [...targets, ...trashedScraps.filter((t) => !idSet.has(t.id))];
+      setScraps(nextScraps);
+      setTrashedScraps(nextTrash);
+      setTrashLoaded(true);
+
+      if (isDemo) {
+        saveDemoScraps(nextScraps);
+        saveDemoTrashedScraps(nextTrash);
+      }
+
+      notify(`${targets.length}건을 휴지통으로 이동했습니다.`);
+      exitSelectionMode();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '일괄 삭제에 실패했습니다.');
+    } finally {
+      setBulkBusy(false);
+    }
+  };
 
   const handleRestoreScrap = async (target: ScrapItem) => {
     if (isDemo) {
@@ -1032,26 +1197,151 @@ export default function App() {
             </div>
           ) : (
             <>
-              <div className="flex items-center justify-between mb-5">
+              <div className="flex items-center justify-between gap-2 mb-4 flex-wrap">
                 <div>
                   <h2 className="text-lg font-bold text-white">{currentHeading}</h2>
                   <p className="text-xs text-slate-500 mt-0.5">{filteredScraps.length}개의 스크랩</p>
                 </div>
-                {hasActiveFilter && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelection({ type: 'all' });
-                      setSelectedSource('all');
-                      setDatePreset('all');
-                      setSearchQuery('');
-                    }}
-                    className="text-xs text-sky-400 hover:underline"
-                  >
-                    필터 초기화
-                  </button>
-                )}
+
+                <div className="flex items-center gap-2">
+                  {filteredScraps.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (selectionMode) exitSelectionMode();
+                        else setSelectionMode(true);
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium transition-colors ${
+                        selectionMode
+                          ? 'bg-sky-500/20 border-sky-500/40 text-sky-300'
+                          : 'bg-slate-900 border-slate-800 text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      <CheckSquare className="w-3.5 h-3.5" />
+                      {selectionMode ? '선택 완료' : '선택 정리'}
+                    </button>
+                  )}
+
+                  {hasActiveFilter && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelection({ type: 'all' });
+                        setSelectedSource('all');
+                        setDatePreset('all');
+                        setSearchQuery('');
+                      }}
+                      className="text-xs text-sky-400 hover:underline"
+                    >
+                      필터 초기화
+                    </button>
+                  )}
+                </div>
               </div>
+
+              {/* 다중 선택 일괄 정리 액션 바 */}
+              {selectionMode && (
+                <div className="mb-5 p-3.5 rounded-2xl bg-slate-900 border border-sky-500/35 shadow-lg space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2 text-xs">
+                      <span className="font-semibold text-sky-300">
+                        {selectedIds.size}건 선택됨
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const visibleIds = filteredScraps.map((s) => s.id);
+                          const allSelected =
+                            visibleIds.length > 0 && visibleIds.every((id) => selectedIds.has(id));
+                          setSelectedIds(allSelected ? new Set() : new Set(visibleIds));
+                        }}
+                        className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px]"
+                      >
+                        {filteredScraps.length > 0 &&
+                        filteredScraps.every((s) => selectedIds.has(s.id))
+                          ? '전체 해제'
+                          : `현재 목록 전체 선택 (${filteredScraps.length})`}
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={exitSelectionMode}
+                      className="text-xs text-slate-400 hover:text-white"
+                    >
+                      닫기 (ESC)
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void handleBulkAddTag(bulkTagInput);
+                      }}
+                      className="flex items-center gap-1.5 flex-1 min-w-[200px] max-w-xs"
+                    >
+                      <div className="relative flex-1">
+                        <Tag className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={bulkTagInput}
+                          onChange={(e) => setBulkTagInput(e.target.value)}
+                          placeholder="일괄 태그 추가 (예: 개발/AI)"
+                          className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-sky-500"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={bulkBusy || selectedIds.size === 0 || !bulkTagInput.trim()}
+                        className="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-white text-xs font-semibold shrink-0"
+                      >
+                        태그 추가
+                      </button>
+                    </form>
+
+                    <button
+                      type="button"
+                      disabled={bulkBusy || selectedIds.size === 0}
+                      onClick={() => void handleBulkFavorite()}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-50 border border-amber-500/30 text-xs text-amber-300"
+                    >
+                      <Star className="w-3.5 h-3.5" />
+                      즐겨찾기
+                    </button>
+
+                    {!confirmBulkTrash ? (
+                      <button
+                        type="button"
+                        disabled={bulkBusy || selectedIds.size === 0}
+                        onClick={() => setConfirmBulkTrash(true)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 disabled:opacity-50 border border-rose-500/30 text-xs text-rose-300"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        휴지통 이동
+                      </button>
+                    ) : (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={bulkBusy}
+                          onClick={() => void handleBulkTrash()}
+                          className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold"
+                        >
+                          {selectedIds.size}건 삭제 확인
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmBulkTrash(false)}
+                          className="px-2 py-1.5 rounded-lg bg-slate-800 text-slate-300 text-xs"
+                        >
+                          취소
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
 
           {filteredScraps.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-800 py-16 px-4 text-center space-y-2">
@@ -1075,6 +1365,9 @@ export default function App() {
                   scrap={scrap}
                   isDemo={isDemo}
                   viewMode={viewMode}
+                  selectionMode={selectionMode}
+                  selected={selectedIds.has(scrap.id)}
+                  onToggleSelect={toggleSelectScrap}
                   onOpen={handleOpenScrap}
                   onToggleFavorite={(s) => void handleSaveScrap({ ...s, favorite: !s.favorite })}
                   onClickTag={(tag) => setSelection({ type: 'tag', tagPath: tag })}
@@ -1107,6 +1400,9 @@ export default function App() {
                         scrap={scrap}
                         isDemo={isDemo}
                         viewMode={viewMode}
+                        selectionMode={selectionMode}
+                        selected={selectedIds.has(scrap.id)}
+                        onToggleSelect={toggleSelectScrap}
                         onOpen={handleOpenScrap}
                         onToggleFavorite={(s) =>
                           void handleSaveScrap({ ...s, favorite: !s.favorite })

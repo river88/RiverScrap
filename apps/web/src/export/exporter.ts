@@ -29,7 +29,7 @@ export function formatScrapAsText(scrap: ScrapItem, options: ExportOptions): str
   return parts.join('\n\n');
 }
 
-function sanitizeExportFilename(title: string, ext: 'png' | 'pdf'): string {
+function sanitizeExportFilename(title: string, ext: 'png' | 'pdf' | 'txt' | 'md'): string {
   const clean = title
     .replace(/[\\/:*?"<>|\r\n\t]+/g, ' ')
     .replace(/\s+/g, '_')
@@ -84,6 +84,41 @@ export async function exportScrapText(
 
   await navigator.clipboard.writeText(text);
   return 'copied';
+}
+
+export function exportScrapAsTextFile(
+  scrap: ScrapItem,
+  options: ExportOptions,
+  format: 'txt' | 'md',
+): void {
+  let content: string;
+  if (format === 'md') {
+    const parts: string[] = [];
+    if (scrap.title.trim()) parts.push(`# ${scrap.title.trim()}`);
+    const metaLine = [
+      scrap.createdAt.slice(0, 10),
+      scrap.author ? scrap.author : '',
+      scrap.tags.length > 0 ? scrap.tags.map((t) => `#${t}`).join(' ') : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    if (metaLine) parts.push(`> ${metaLine}`);
+    if (scrap.content.trim()) parts.push(scrap.content.trim());
+    if (options.includeMemo && scrap.memo.trim()) {
+      parts.push(`## 메모\n\n${scrap.memo.trim()}`);
+    }
+    if (options.includeSourceUrl && scrap.sourceUrl.trim()) {
+      parts.push(`---\n출처: ${scrap.sourceUrl.trim()}`);
+    }
+    content = `${parts.join('\n\n')}\n`;
+  } else {
+    content = `${formatScrapAsText(scrap, options)}\n`;
+  }
+
+  const mime = format === 'md' ? 'text/markdown;charset=utf-8' : 'text/plain;charset=utf-8';
+  const blob = new Blob([content], { type: mime });
+  const filename = sanitizeExportFilename(scrap.title, format);
+  triggerBlobDownload(blob, filename);
 }
 
 export async function exportElementAsPng(

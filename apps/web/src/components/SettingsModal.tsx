@@ -5,15 +5,24 @@ import {
   Download,
   HardDrive,
   Keyboard,
+  MessageSquare,
   Monitor,
   Moon,
+  Plus,
   Puzzle,
   Settings,
   Sun,
+  Trash2,
   Type,
   X,
 } from 'lucide-react';
 import { APP_UPDATED_AT, APP_VERSION } from '@riverscrap/shared';
+import {
+  isValidGChatWebhookUrl,
+  loadGChatWebhooks,
+  saveGChatWebhooks,
+  type GChatWebhookConfig,
+} from '../export/gchat';
 import type { FontSizePreference, ThemePreference } from '../hooks/usePreferences';
 
 interface SettingsModalProps {
@@ -51,6 +60,36 @@ export function SettingsModal({
   onClose,
 }: SettingsModalProps) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [webhooks, setWebhooks] = useState<GChatWebhookConfig[]>(() => loadGChatWebhooks());
+  const [hookName, setHookName] = useState('');
+  const [hookUrl, setHookUrl] = useState('');
+  const [hookError, setHookError] = useState<string | null>(null);
+
+  const handleAddWebhook = (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = hookName.trim();
+    const url = hookUrl.trim();
+    if (!name) {
+      setHookError('스페이스 이름을 입력해 주세요.');
+      return;
+    }
+    if (!isValidGChatWebhookUrl(url)) {
+      setHookError('https://chat.googleapis.com/v1/spaces/... 형식의 Webhook URL을 입력해 주세요.');
+      return;
+    }
+    const next = [...webhooks, { id: `gchat-${Date.now()}`, name, url }];
+    setWebhooks(next);
+    saveGChatWebhooks(next);
+    setHookName('');
+    setHookUrl('');
+    setHookError(null);
+  };
+
+  const handleDeleteWebhook = (id: string) => {
+    const next = webhooks.filter((w) => w.id !== id);
+    setWebhooks(next);
+    saveGChatWebhooks(next);
+  };
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -282,6 +321,69 @@ export function SettingsModal({
                 </div>
               </div>
             </div>
+          </section>
+
+          {/* Google Chat 스페이스 연동 (Webhook) */}
+          <section className="rounded-xl bg-slate-950/70 border border-slate-800 p-4 space-y-3 text-xs">
+            <div className="flex items-center gap-1.5 text-slate-200 font-semibold">
+              <MessageSquare className="w-3.5 h-3.5 text-emerald-400" />
+              Google Chat 스페이스 공유 연동 (Webhook)
+            </div>
+            <p className="text-[11px] text-slate-400 leading-relaxed">
+              Google Workspace 스페이스 상단 메뉴 → <strong className="text-slate-300">앱 및 통합 → 웹후크</strong>에서
+              URL을 등록하면, 긴 글도 <strong className="text-slate-300">더 보기/접기 카드</strong>로 바로 보낼 수 있습니다.
+            </p>
+
+            {webhooks.length > 0 && (
+              <div className="space-y-1.5">
+                {webhooks.map((hook) => (
+                  <div
+                    key={hook.id}
+                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-900 border border-slate-800"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium text-slate-200 truncate">{hook.name}</div>
+                      <div className="text-[10px] text-slate-500 truncate">{hook.url}</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteWebhook(hook.id)}
+                      className="p-1 text-slate-400 hover:text-rose-400 shrink-0"
+                      title="Webhook 삭제"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <form onSubmit={handleAddWebhook} className="space-y-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                <input
+                  type="text"
+                  value={hookName}
+                  onChange={(e) => setHookName(e.target.value)}
+                  placeholder="스페이스 이름 (예: 팀 공유)"
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white focus:outline-none focus:border-sky-500"
+                />
+                <input
+                  type="url"
+                  value={hookUrl}
+                  onChange={(e) => setHookUrl(e.target.value)}
+                  placeholder="https://chat.googleapis.com/v1/spaces/..."
+                  className="sm:col-span-2 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white focus:outline-none focus:border-sky-500"
+                />
+              </div>
+              {hookError && <p className="text-[11px] text-rose-400">{hookError}</p>}
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/35 text-emerald-300 text-xs font-medium"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Webhook 추가
+              </button>
+            </form>
           </section>
 
           {/* PC 확장 프로그램 다운로드 */}

@@ -1573,7 +1573,7 @@ export default function App() {
         />
       )}
 
-      {/* 외부 내보내기(텍스트·PNG·PDF) 모달 */}
+      {/* 외부 내보내기(텍스트·PNG·PDF·Google Chat) 모달 */}
       {exportScrap && (
         <ExportModal
           scrap={exportScrap}
@@ -1581,6 +1581,7 @@ export default function App() {
           onClose={() => setExportScrapId(null)}
           onNotify={notify}
           onExported={handleExportedScrap}
+          onOpenSettings={() => setSettingsOpen(true)}
         />
       )}
 

@@ -188,14 +188,6 @@ function buildCardsV2Payload(payload: ShareGChatPayload) {
     });
   }
 
-  if (memo) {
-    mainWidgets.push({
-      textParagraph: {
-        text: `<b>📝 메모</b><br>${formatParagraphHtml(memo)}`,
-      },
-    });
-  }
-
   if (imageCount > 0) {
     mainWidgets.push({
       textParagraph: {
@@ -234,6 +226,8 @@ function buildCardsV2Payload(payload: ShareGChatPayload) {
   }
 
   return {
+    // 개인 메모가 포함된 경우 카드 위 최상단 메시지로 먼저 표시해 실제 게시물 카드와 시각적으로 구별
+    ...(memo ? { text: memo } : {}),
     cardsV2: [
       {
         cardId: `riverscrap-${Date.now()}`,

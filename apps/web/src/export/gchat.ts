@@ -37,9 +37,14 @@ export function saveGChatWebhooks(list: GChatWebhookConfig[]): void {
 export async function sendScrapToGoogleChat(
   webhook: GChatWebhookConfig,
   scrap: ScrapItem,
-  options: ExportOptions,
+  options: ExportOptions & { extraComment?: string },
 ): Promise<void> {
   const accessToken = await getValidAccessToken();
+  const topCommentParts = [
+    options.extraComment?.trim() ?? '',
+    options.includeMemo ? scrap.memo.trim() : '',
+  ].filter(Boolean);
+
   const res = await fetch('/api/share/gchat', {
     method: 'POST',
     headers: {
@@ -50,7 +55,7 @@ export async function sendScrapToGoogleChat(
       webhookUrl: webhook.url,
       title: scrap.title,
       content: scrap.content,
-      memo: options.includeMemo ? scrap.memo : '',
+      memo: topCommentParts.join('\n\n'),
       sourceUrl: options.includeSourceUrl ? scrap.sourceUrl : '',
       author: scrap.author,
       createdAt: scrap.createdAt,

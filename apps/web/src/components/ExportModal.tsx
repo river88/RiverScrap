@@ -53,6 +53,7 @@ export function ExportModal({
   const [selectedWebhookId, setSelectedWebhookId] = useState<string>(
     () => loadGChatWebhooks()[0]?.id ?? '',
   );
+  const [gchatComment, setGchatComment] = useState('');
 
   const hasImages = scrap.images.length > 0;
   const isLongText =
@@ -303,46 +304,78 @@ export function ExportModal({
                 )}
               </div>
             ) : (
-              <div className="flex items-center gap-2">
-                <select
-                  value={selectedWebhookId}
-                  onChange={(e) => setSelectedWebhookId(e.target.value)}
-                  className="flex-1 px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
-                >
-                  {webhooks.map((hook) => (
-                    <option key={hook.id} value={hook.id}>
-                      {hook.name}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  disabled={busyAction !== null}
-                  onClick={() =>
-                    runAction('gchat', async () => {
-                      if (isDemo) {
-                        throw new Error('Google 계정 로그인 후 Google Chat으로 전송할 수 있습니다.');
-                      }
-                      const target = webhooks.find((w) => w.id === selectedWebhookId) ?? webhooks[0];
-                      if (!target) throw new Error('전송할 스페이스를 선택해 주세요.');
-                      await sendScrapToGoogleChat(target, scrap, {
-                        includeMemo,
-                        includeSourceUrl,
+              <div className="space-y-2">
+                <input
+                  type="text"
+                  value={gchatComment}
+                  onChange={(e) => setGchatComment(e.target.value)}
+                  onKeyDown={(e) => {
+                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && busyAction === null) {
+                      e.preventDefault();
+                      void runAction('gchat', async () => {
+                        if (isDemo) {
+                          throw new Error('Google 계정 로그인 후 Google Chat으로 전송할 수 있습니다.');
+                        }
+                        const target =
+                          webhooks.find((w) => w.id === selectedWebhookId) ?? webhooks[0];
+                        if (!target) throw new Error('전송할 스페이스를 선택해 주세요.');
+                        await sendScrapToGoogleChat(target, scrap, {
+                          includeMemo,
+                          includeSourceUrl,
+                          extraComment: gchatComment,
+                        });
+                        setGchatComment('');
+                        return `Google Chat [${target.name}]으로 전송했습니다.`;
                       });
-                      return `Google Chat [${target.name}]으로 전송했습니다.`;
-                    })
-                  }
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shrink-0 transition-colors"
-                >
-                  {busyAction === 'gchat' ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : doneAction === 'gchat' ? (
-                    <Check className="w-3.5 h-3.5" />
-                  ) : (
-                    <Send className="w-3.5 h-3.5" />
-                  )}
-                  전송
-                </button>
+                    }
+                  }}
+                  placeholder="전송 시 카드 위에 덧붙일 한 줄 코멘트 (선택 · 원본 메모는 유지됨)"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+                />
+                <div className="flex items-center gap-2">
+                  <select
+                    value={selectedWebhookId}
+                    onChange={(e) => setSelectedWebhookId(e.target.value)}
+                    className="flex-1 px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
+                  >
+                    {webhooks.map((hook) => (
+                      <option key={hook.id} value={hook.id}>
+                        {hook.name}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={busyAction !== null}
+                    onClick={() =>
+                      runAction('gchat', async () => {
+                        if (isDemo) {
+                          throw new Error('Google 계정 로그인 후 Google Chat으로 전송할 수 있습니다.');
+                        }
+                        const target =
+                          webhooks.find((w) => w.id === selectedWebhookId) ?? webhooks[0];
+                        if (!target) throw new Error('전송할 스페이스를 선택해 주세요.');
+                        await sendScrapToGoogleChat(target, scrap, {
+                          includeMemo,
+                          includeSourceUrl,
+                          extraComment: gchatComment,
+                        });
+                        setGchatComment('');
+                        return `Google Chat [${target.name}]으로 전송했습니다.`;
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shrink-0 transition-colors"
+                  >
+                    {busyAction === 'gchat' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : doneAction === 'gchat' ? (
+                      <Check className="w-3.5 h-3.5" />
+                    ) : (
+                      <Send className="w-3.5 h-3.5" />
+                    )}
+                    전송
+                  </button>
+                </div>
               </div>
             )}
           </div>

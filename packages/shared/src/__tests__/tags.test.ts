@@ -29,8 +29,9 @@ function makeScrap(id: string, tags: string[]): ScrapItem {
 }
 
 describe('folder-style tag engine', () => {
-  it('normalizes tags cleanly', () => {
+  it('normalizes tags cleanly including spaces after hash prefixes', () => {
     expect(normalizeTag('  #개발 / AI // 에이전트/ ')).toBe('개발/AI/에이전트');
+    expect(normalizeTag('개발 / # AI / ## 팁')).toBe('개발/AI/팁');
   });
 
   it('builds a hierarchical tag tree without double-counting parent totals', () => {
@@ -68,5 +69,15 @@ describe('folder-style tag engine', () => {
     const deleted = deleteTagInList(['개발', '개발/AI', '투자'], '개발', true);
     expect(deleted.changed).toBe(true);
     expect(deleted.tags).toEqual(['투자']);
+  });
+
+  it('blocks renaming or merging a parent tag into its own descendant path', () => {
+    const selfChildRename = renameTagInList(['개발', '개발/AI'], '개발', '개발/AI');
+    expect(selfChildRename.changed).toBe(false);
+    expect(selfChildRename.tags).toEqual(['개발', '개발/AI']);
+
+    const selfChildMerge = mergeTagsInList(['개발', '개발/AI'], '개발', '개발/AI/LLM');
+    expect(selfChildMerge.changed).toBe(false);
+    expect(selfChildMerge.tags).toEqual(['개발', '개발/AI']);
   });
 });

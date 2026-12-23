@@ -49,10 +49,17 @@ export function findFacebookPostElement(target: Element | null): HTMLElement | n
   return candidate;
 }
 
+function isDirectPostDescendant(el: Element, postEl: HTMLElement): boolean {
+  const parentArticle = el.closest('[role="article"]');
+  return !parentArticle || parentArticle === postEl;
+}
+
 async function expandSeeMoreButtons(postEl: HTMLElement): Promise<void> {
   const buttons = postEl.querySelectorAll<HTMLElement>('[role="button"], button');
   let clicked = false;
   for (const btn of buttons) {
+    // 중첩 댓글 안의 '더 보기' 버튼은 건드리지 않고 본문 영역만 펼침
+    if (!isDirectPostDescendant(btn, postEl)) continue;
     const label = btn.textContent?.trim();
     if (label === '더 보기' || label === 'See more') {
       btn.click();
@@ -66,25 +73,34 @@ async function expandSeeMoreButtons(postEl: HTMLElement): Promise<void> {
 
 function extractFacebookPermalink(postEl: HTMLElement): string {
   const links = Array.from(postEl.querySelectorAll<HTMLAnchorElement>('a[href]'));
-  const patterns = [
-    /\/posts\//i,
-    /\/permalink\.php/i,
-    /\/photo/i,
-    /\/videos\//i,
-    /\/reel\//i,
-    /pfbid/i,
-    /story_fbid=/i,
-  ];
+  const postPatterns = [/\/posts\//i, /\/permalink\.php/i, /pfbid/i, /story_fbid=/i];
+  const mediaPatterns = [/\/photo/i, /\/videos\//i, /\/reel\//i];
+
+  let mediaFallback: string | null = null;
 
   for (const link of links) {
+    if (!isDirectPostDescendant(link, postEl)) continue;
     const href = link.href;
     if (!href || !href.startsWith('http')) continue;
-    if (patterns.some((re) => re.test(href))) {
+
+    let parsed: URL;
+    try {
+      parsed = new URL(href);
+    } catch {
+      continue;
+    }
+    // 공유된 외부 기사 URL이 /posts/ 등을 포함할 때 오인하지 않도록 Facebook 호스트 검증
+    if (!isFacebookHost(parsed.hostname)) continue;
+
+    if (postPatterns.some((re) => re.test(href))) {
       return normalizeUrl(href);
+    }
+    if (!mediaFallback && mediaPatterns.some((re) => re.test(href))) {
+      mediaFallback = normalizeUrl(href);
     }
   }
 
-  return normalizeUrl(window.location.href);
+  return mediaFallback ?? normalizeUrl(window.location.href);
 }
 
 function extractFacebookAuthor(postEl: HTMLElement): string | undefined {
@@ -122,14 +138,14 @@ function extractFacebookText(postEl: HTMLElement): string {
 
   if (messageBlocks.length > 0) {
     for (const block of messageBlocks) {
+      if (!isDirectPostDescendant(block, postEl)) continue;
       pushText(block.innerText);
     }
   } else {
     // 폴백: dir="auto" 텍스트 블록 중 댓글 영역이 아닌 본문 수집
     const autoBlocks = Array.from(postEl.querySelectorAll<HTMLElement>('div[dir="auto"]'));
     for (const block of autoBlocks) {
-      const parentArticle = block.closest('[role="article"]');
-      if (parentArticle && parentArticle !== postEl) continue; // 하위 댓글 제외
+      if (!isDirectPostDescendant(block, postEl)) continue; // 하위 댓글 제외
       const text = block.innerText?.trim();
       if (text && text.length >= 4 && !FB_UI_NOISE.has(text)) {
         pushText(text);
@@ -147,8 +163,7 @@ function extractFacebookImages(postEl: HTMLElement): ScrapDraftImage[] {
   // 1) 일반 첨부 이미지 (프로필 아바타·이모지 아이콘 제외를 위해 최소 크기 필터 적용)
   const imgs = Array.from(postEl.querySelectorAll<HTMLImageElement>('img'));
   for (const img of imgs) {
-    const parentArticle = img.closest('[role="article"]');
-    if (parentArticle && parentArticle !== postEl) continue;
+    if (!isDirectPostDescendant(img, postEl)) continue;
 
     const src = img.currentSrc || img.src;
     if (!src || src.startsWith('data:image/svg') || seen.has(src)) continue;
@@ -172,6 +187,7 @@ function extractFacebookImages(postEl: HTMLElement): ScrapDraftImage[] {
   // 2) 동영상/릴스 게시물의 대표 썸네일(poster)
   const videos = Array.from(postEl.querySelectorAll<HTMLVideoElement>('video[poster]'));
   for (const video of videos) {
+    if (!isDirectPostDescendant(video, postEl)) continue;
     const poster = video.poster;
     if (poster && !seen.has(poster)) {
       seen.add(poster);

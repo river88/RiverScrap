@@ -121,13 +121,27 @@ export function exportScrapAsTextFile(
   triggerBlobDownload(blob, filename);
 }
 
+// iOS Safari 단일 캔버스 면적 상한(약 1,670만 px) 초과로 인한 빈 이미지/크래시 방지
+const MAX_EXPORT_CANVAS_AREA = 12_000_000;
+const MAX_EXPORT_CANVAS_DIM = 14_000;
+
+function computeSafeExportPixelRatio(element: HTMLElement, preferredRatio = 2): number {
+  const width = Math.max(1, element.scrollWidth || element.clientWidth || 640);
+  const height = Math.max(1, element.scrollHeight || element.clientHeight || 640);
+  const maxByArea = Math.sqrt(MAX_EXPORT_CANVAS_AREA / (width * height));
+  const maxByDim = MAX_EXPORT_CANVAS_DIM / Math.max(width, height);
+  const clamped = Math.max(0.75, Math.min(preferredRatio, maxByArea, maxByDim));
+  return Math.round(clamped * 100) / 100;
+}
+
 export async function exportElementAsPng(
   element: HTMLElement,
   title: string,
   mode: 'download' | 'share' | 'copy',
 ): Promise<'downloaded' | 'shared' | 'copied'> {
+  const pixelRatio = computeSafeExportPixelRatio(element, 2);
   const blob = await toBlob(element, {
-    pixelRatio: 2,
+    pixelRatio,
     backgroundColor: '#ffffff',
     cacheBust: false,
   });
@@ -165,8 +179,9 @@ export async function exportElementAsPdf(
   title: string,
   mode: 'download' | 'share',
 ): Promise<'downloaded' | 'shared'> {
+  const pixelRatio = computeSafeExportPixelRatio(element, 2);
   const canvas = await toCanvas(element, {
-    pixelRatio: 2,
+    pixelRatio,
     backgroundColor: '#ffffff',
     cacheBust: false,
   });

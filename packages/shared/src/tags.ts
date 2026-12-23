@@ -5,10 +5,9 @@ import type { ScrapItem, TagTreeNode } from './types';
  * 예: " #개발 / AI//트렌드 " -> "개발/AI/트렌드"
  */
 export function normalizeTag(raw: string): string {
-  const cleaned = raw.trim().replace(/^#+/, '');
-  const segments = cleaned
+  const segments = raw
     .split('/')
-    .map((seg) => seg.trim().replace(/^#+/, ''))
+    .map((seg) => seg.trim().replace(/^#+/, '').trim())
     .filter(Boolean);
   return segments.join('/');
 }
@@ -116,7 +115,8 @@ export function renameTagInList(
 ): { tags: string[]; changed: boolean } {
   const from = normalizeTag(oldTag);
   const to = normalizeTag(newTag);
-  if (!from || !to || from === to) {
+  // 자기 자신 또는 자신의 하위 경로(예: 개발 -> 개발/AI)로 이동/병합하면 경로가 무한 중첩되므로 차단
+  if (!from || !to || from === to || to.startsWith(`${from}/`)) {
     return { tags: normalizeTagList(tags), changed: false };
   }
 

@@ -28,6 +28,8 @@ export interface DriveClientOptions {
   rootFolderName?: string;
   /** 테스트용 fetch 주입 (미지정 시 전역 fetch 사용) */
   fetchImpl?: typeof fetch;
+  /** 일시 오류(429/5xx) 재시도 기본 대기 시간(ms, 기본 300ms) */
+  retryBaseDelayMs?: number;
 }
 
 export class DriveApiError extends Error {
@@ -50,6 +52,7 @@ export class GoogleDriveClient {
   private readonly getAccessToken: () => Promise<string>;
   private readonly rootFolderName: string;
   private readonly fetchFn: typeof fetch;
+  private readonly retryBaseDelayMs: number;
   private readonly folderCache = new Map<string, string>();
   private readonly folderInFlight = new Map<string, Promise<string>>();
 
@@ -57,24 +60,48 @@ export class GoogleDriveClient {
     this.getAccessToken = options.getAccessToken;
     this.rootFolderName = options.rootFolderName ?? 'RiverScrap';
     this.fetchFn = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+    this.retryBaseDelayMs = options.retryBaseDelayMs ?? 300;
   }
 
   private async request(url: string, init: RequestInit = {}): Promise<Response> {
-    const token = await this.getAccessToken();
-    const headers = new Headers(init.headers);
-    headers.set('Authorization', `Bearer ${token}`);
+    const method = (init.method ?? 'GET').toUpperCase();
+    // 중복 파일 생성을 막기 위해 멱등 요청(GET/PATCH/DELETE)만 429/5xx 일시 오류 시 재시도
+    const maxRetries = method === 'GET' || method === 'PATCH' || method === 'DELETE' ? 2 : 0;
 
-    const response = await this.fetchFn(url, {
-      ...init,
-      headers,
-    });
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      const token = await this.getAccessToken();
+      const headers = new Headers(init.headers);
+      headers.set('Authorization', `Bearer ${token}`);
 
-    if (!response.ok) {
+      const response = await this.fetchFn(url, {
+        ...init,
+        headers,
+      });
+
+      if (response.ok) {
+        return response;
+      }
+
+      const retryable = response.status === 429 || (response.status >= 500 && response.status <= 599);
+      if (retryable && attempt < maxRetries) {
+        const retryAfterHeader = response.headers.get('Retry-After');
+        const retryAfterSec = retryAfterHeader ? Number(retryAfterHeader) : NaN;
+        const backoffMs = Number.isFinite(retryAfterSec) && retryAfterSec > 0
+          ? Math.min(retryAfterSec * 1000, 5000)
+          : this.retryBaseDelayMs > 0
+            ? this.retryBaseDelayMs * 2 ** attempt + Math.floor(Math.random() * 100)
+            : 0;
+        if (backoffMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, backoffMs));
+        }
+        continue;
+      }
+
       const body = await response.text().catch(() => '');
       throw new DriveApiError(response.status, body);
     }
 
-    return response;
+    throw new DriveApiError(500, 'Unexpected retry exhaustion');
   }
 
   /**
@@ -94,10 +121,8 @@ export class GoogleDriveClient {
         `mimeType = '${FOLDER_MIME}'`,
         `name = '${escapeDriveQueryValue(name)}'`,
         'trashed = false',
+        parentId ? `'${escapeDriveQueryValue(parentId)}' in parents` : `'root' in parents`,
       ];
-      if (parentId) {
-        qParts.push(`'${escapeDriveQueryValue(parentId)}' in parents`);
-      }
 
       const params = new URLSearchParams({
         q: qParts.join(' and '),
@@ -529,20 +554,44 @@ export class GoogleDriveClient {
     });
   }
 
+  private async runBatchFileOp(
+    scrap: Pick<ScrapItem, 'driveFileId' | 'images'>,
+    op: (fileId: string) => Promise<void>,
+  ): Promise<void> {
+    const targetSet = new Set<string>();
+    if (scrap.driveFileId) {
+      targetSet.add(scrap.driveFileId);
+    }
+    for (const img of scrap.images) {
+      if (img.driveFileId) {
+        targetSet.add(img.driveFileId);
+      }
+    }
+
+    const settled = await Promise.allSettled(Array.from(targetSet).map((id) => op(id)));
+    let firstFatalError: unknown = null;
+    for (const result of settled) {
+      if (result.status === 'rejected') {
+        const reason = result.reason;
+        // 이미 Drive에서 수동 삭제된 이미지(404) 때문에 나머지 파일 처리가 막히지 않도록 허용
+        if (reason instanceof DriveApiError && reason.status === 404) {
+          continue;
+        }
+        if (firstFatalError === null) {
+          firstFatalError = reason;
+        }
+      }
+    }
+    if (firstFatalError !== null) {
+      throw firstFatalError;
+    }
+  }
+
   /**
    * 스크랩(.md)과 연결된 모든 이미지 파일을 함께 Google Drive 휴지통으로 이동합니다.
    */
   async trashScrapWithImages(scrap: Pick<ScrapItem, 'driveFileId' | 'images'>): Promise<void> {
-    const targets: string[] = [];
-    if (scrap.driveFileId) {
-      targets.push(scrap.driveFileId);
-    }
-    for (const img of scrap.images) {
-      if (img.driveFileId) {
-        targets.push(img.driveFileId);
-      }
-    }
-    await Promise.all(targets.map((id) => this.trashFile(id)));
+    await this.runBatchFileOp(scrap, (id) => this.trashFile(id));
   }
 
   /**
@@ -595,16 +644,7 @@ export class GoogleDriveClient {
    * 휴지통의 스크랩(.md)과 연결된 모든 이미지 파일을 함께 복원합니다.
    */
   async restoreScrapWithImages(scrap: Pick<ScrapItem, 'driveFileId' | 'images'>): Promise<void> {
-    const targets: string[] = [];
-    if (scrap.driveFileId) {
-      targets.push(scrap.driveFileId);
-    }
-    for (const img of scrap.images) {
-      if (img.driveFileId) {
-        targets.push(img.driveFileId);
-      }
-    }
-    await Promise.all(targets.map((id) => this.restoreFile(id)));
+    await this.runBatchFileOp(scrap, (id) => this.restoreFile(id));
   }
 
   /**
@@ -622,15 +662,6 @@ export class GoogleDriveClient {
   async permanentlyDeleteScrapWithImages(
     scrap: Pick<ScrapItem, 'driveFileId' | 'images'>,
   ): Promise<void> {
-    const targets: string[] = [];
-    if (scrap.driveFileId) {
-      targets.push(scrap.driveFileId);
-    }
-    for (const img of scrap.images) {
-      if (img.driveFileId) {
-        targets.push(img.driveFileId);
-      }
-    }
-    await Promise.all(targets.map((id) => this.permanentlyDeleteFile(id)));
+    await this.runBatchFileOp(scrap, (id) => this.permanentlyDeleteFile(id));
   }
 }

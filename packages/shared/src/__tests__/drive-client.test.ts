@@ -269,4 +269,90 @@ describe('GoogleDriveClient', () => {
 
     expect(deletedIds.sort()).toEqual(['orphan-img-1', 'orphan-img-2']);
   });
+
+  it('scopes root folder lookup to root in parents and tolerates 404 images on delete', async () => {
+    const queries: string[] = [];
+    const trashedIds: string[] = [];
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+
+      if (method === 'GET' && url.includes('/drive/v3/files?')) {
+        const parsed = new URL(url);
+        queries.push(parsed.searchParams.get('q') ?? '');
+        return jsonResponse({ files: [{ id: `folder-${queries.length}` }] });
+      }
+      if (method === 'PATCH') {
+        const match = url.match(/\/files\/([^?]+)/);
+        const id = match?.[1] ?? '';
+        if (id === 'missing-img') {
+          return new Response('File not found', { status: 404 });
+        }
+        trashedIds.push(id);
+        return jsonResponse({ id });
+      }
+      throw new Error(`Unexpected call: ${method} ${url}`);
+    };
+
+    const client = new GoogleDriveClient({
+      getAccessToken: async () => 'test-token',
+      fetchImpl: mockFetch,
+      retryBaseDelayMs: 0,
+    });
+
+    await client.ensureMonthFolders('2026-12');
+    expect(queries[0]).toContain("'root' in parents");
+
+    await client.trashScrapWithImages({
+      driveFileId: 'md-1',
+      images: [
+        { filename: 'missing.webp', driveFileId: 'missing-img' },
+        { filename: 'ok.webp', driveFileId: 'ok-img' },
+      ],
+    });
+    expect(trashedIds.sort()).toEqual(['md-1', 'ok-img']);
+  });
+
+  it('retries idempotent requests on 429/503 but never retries POST creations', async () => {
+    let getAttempts = 0;
+    let postAttempts = 0;
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+
+      if (method === 'GET' && url.includes('/drive/v3/files?')) {
+        return jsonResponse({ files: [{ id: 'folder-ok' }] });
+      }
+      if (method === 'GET') {
+        getAttempts += 1;
+        if (getAttempts < 3) {
+          return new Response('rate limit', { status: 429 });
+        }
+        return new Response('hello markdown', { status: 200 });
+      }
+      if (method === 'POST') {
+        postAttempts += 1;
+        return new Response('server busy', { status: 503 });
+      }
+      throw new Error(`Unexpected call: ${method} ${url}`);
+    };
+
+    const client = new GoogleDriveClient({
+      getAccessToken: async () => 'test-token',
+      fetchImpl: mockFetch,
+      retryBaseDelayMs: 0,
+    });
+
+    const text = await client.downloadTextFile('file-1');
+    expect(text).toBe('hello markdown');
+    expect(getAttempts).toBe(3);
+
+    // POST(파일 업로드)는 중복 생성 방지를 위해 503에서도 정확히 1회만 시도하고 재시도하지 않아야 함
+    await expect(
+      client.uploadImage('2026-12', 'a.webp', new Blob(['x']), 'image/webp'),
+    ).rejects.toThrow();
+    expect(postAttempts).toBe(1);
+  });
 });

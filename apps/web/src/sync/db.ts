@@ -31,6 +31,8 @@ interface RiverScrapDB extends DBSchema {
 
 const DB_NAME = 'riverscrap-cache-v1';
 const MAX_CACHED_IMAGES = 250;
+// 이미지 조회마다 Blob 전체를 다시 쓰지 않도록 1시간 이상 지난 경우에만 LRU 시각 갱신
+const IMAGE_LRU_TOUCH_INTERVAL_MS = 60 * 60 * 1000;
 
 let dbPromise: Promise<IDBPDatabase<RiverScrapDB>> | null = null;
 
@@ -81,8 +83,10 @@ export async function getCachedImage(driveFileId: string): Promise<Blob | null> 
   const db = await getDb();
   const record = await db.get('images', driveFileId);
   if (!record) return null;
-  // LRU 갱신
-  await db.put('images', { ...record, lastAccessedAt: Date.now() });
+  const now = Date.now();
+  if (now - record.lastAccessedAt > IMAGE_LRU_TOUCH_INTERVAL_MS) {
+    await db.put('images', { ...record, lastAccessedAt: now });
+  }
   return record.blob;
 }
 

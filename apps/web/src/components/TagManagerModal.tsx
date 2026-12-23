@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { GitMerge, Pencil, Trash2, X } from 'lucide-react';
+import { normalizeTag } from '@riverscrap/shared';
 
 interface TagManagerModalProps {
   allTags: string[];
@@ -22,6 +23,7 @@ export function TagManagerModal({
   const [targetTag, setTargetTag] = useState(allTags[1] ?? allTags[0] ?? '');
   const [includeChildren, setIncludeChildren] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -37,6 +39,23 @@ export function TagManagerModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedTag) return;
+    setErrorMsg(null);
+
+    const from = normalizeTag(selectedTag);
+    if (mode === 'rename') {
+      const to = normalizeTag(newName);
+      if (!to) return;
+      if (to === from || to.startsWith(`${from}/`)) {
+        setErrorMsg('상위 태그를 자기 자신이나 하위 경로로 변경할 수 없습니다.');
+        return;
+      }
+    } else if (mode === 'merge') {
+      const to = normalizeTag(targetTag);
+      if (!to || to === from || to.startsWith(`${from}/`)) {
+        setErrorMsg('상위 태그를 자신의 하위 태그로 병합할 수 없습니다.');
+        return;
+      }
+    }
 
     setBusy(true);
     try {
@@ -173,6 +192,8 @@ export function TagManagerModal({
                 </label>
               </div>
             )}
+
+            {errorMsg && <p className="text-xs text-rose-400">{errorMsg}</p>}
 
             <div className="flex justify-end gap-2 pt-2">
               <button

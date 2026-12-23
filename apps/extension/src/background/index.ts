@@ -26,6 +26,28 @@ const DEFAULT_APP_URL =
     '',
   );
 
+/**
+ * refreshToken이 비암호화 외부 서버로 유출되지 않도록 https:// 또는 로컬 개발용 http://localhost만 허용합니다.
+ */
+function normalizeSafeAppUrl(raw: string): string | null {
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.username || parsed.password) return null;
+    if (parsed.protocol === 'https:') {
+      return parsed.origin;
+    }
+    if (
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    ) {
+      return parsed.origin;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 interface StoredState {
   authSession?: AuthSession;
   settings?: ExtensionSettings;
@@ -52,8 +74,9 @@ async function readState(): Promise<StoredState> {
 
 async function getSettings(): Promise<ExtensionSettings> {
   const { settings } = await readState();
+  const safeUrl = (settings?.appUrl ? normalizeSafeAppUrl(settings.appUrl) : null) ?? DEFAULT_APP_URL;
   return {
-    appUrl: (settings?.appUrl || DEFAULT_APP_URL).replace(/\/+$/, ''),
+    appUrl: safeUrl,
     showSelectionButton: settings?.showSelectionButton ?? true,
     pinnedTags: normalizeTagList(settings?.pinnedTags ?? []),
   };
@@ -423,8 +446,21 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, sender, sendRes
 
   if (message.type === 'UPDATE_SETTINGS') {
     getSettings().then(async (current) => {
+      let nextAppUrl = current.appUrl;
+      if (message.patch.appUrl !== undefined) {
+        const validated = normalizeSafeAppUrl(message.patch.appUrl);
+        if (!validated) {
+          sendResponse({
+            ok: false,
+            error: '보안상 https:// 주소(또는 http://localhost)만 입력할 수 있습니다.',
+          });
+          return;
+        }
+        nextAppUrl = validated;
+      }
+
       const next: ExtensionSettings = {
-        appUrl: (message.patch.appUrl ?? current.appUrl).replace(/\/+$/, ''),
+        appUrl: nextAppUrl,
         showSelectionButton: message.patch.showSelectionButton ?? current.showSelectionButton,
         pinnedTags:
           message.patch.pinnedTags !== undefined

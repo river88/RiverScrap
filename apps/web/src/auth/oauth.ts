@@ -7,6 +7,7 @@ export interface AuthSession {
 
 const SESSION_KEY = 'riverscrap_auth_session';
 const PKCE_KEY = 'riverscrap_oauth_pkce';
+const PKCE_TTL_MS = 10 * 60 * 1000; // 10분 초과 PKCE 임시 데이터 자동 만료
 const GOOGLE_SCOPES = 'openid email https://www.googleapis.com/auth/drive.file';
 
 let refreshInFlight: Promise<AuthSession> | null = null;
@@ -34,6 +35,15 @@ export function getGoogleClientId(): string {
 
 export function getStoredSession(): AuthSession | null {
   try {
+    // 중단된 로그인에서 남은 만료 PKCE 임시값 정리
+    const rawPkce = localStorage.getItem(PKCE_KEY);
+    if (rawPkce) {
+      const pkce = JSON.parse(rawPkce) as { createdAt?: number };
+      if (typeof pkce.createdAt !== 'number' || Date.now() - pkce.createdAt > PKCE_TTL_MS) {
+        localStorage.removeItem(PKCE_KEY);
+      }
+    }
+
     const raw = localStorage.getItem(SESSION_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<AuthSession>;
@@ -127,7 +137,12 @@ export async function completeOAuthCallback(search: string): Promise<{
     verifier: string;
     state: string;
     forExtension: boolean;
+    createdAt?: number;
   };
+
+  if (typeof pkce.createdAt !== 'number' || Date.now() - pkce.createdAt > PKCE_TTL_MS) {
+    throw new Error('로그인 요청이 만료되었습니다(10분 초과). 다시 로그인해 주세요.');
+  }
 
   if (state !== pkce.state) {
     throw new Error('보안 상태값(state)이 일치하지 않습니다. 다시 로그인해 주세요.');

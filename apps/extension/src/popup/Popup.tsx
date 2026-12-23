@@ -49,6 +49,7 @@ export default function Popup() {
   const [state, setState] = useState<PopupState | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [appUrlInput, setAppUrlInput] = useState('');
+  const [settingsError, setSettingsError] = useState<string | null>(null);
   const [pinnedTagInput, setPinnedTagInput] = useState('');
   const [savedNotice, setSavedNotice] = useState(false);
 
@@ -99,13 +100,17 @@ export default function Popup() {
   };
 
   const updateSettings = (patch: Partial<ExtensionSettings>) => {
+    setSettingsError(null);
     chrome.runtime.sendMessage(
       { type: 'UPDATE_SETTINGS', patch } satisfies ExtensionMessage,
-      (res: { ok?: boolean; settings?: ExtensionSettings }) => {
+      (res: { ok?: boolean; settings?: ExtensionSettings; error?: string }) => {
         if (res?.ok && res.settings) {
           setState((prev) => (prev ? { ...prev, settings: res.settings! } : prev));
+          setAppUrlInput(res.settings.appUrl);
           setSavedNotice(true);
           setTimeout(() => setSavedNotice(false), 1800);
+        } else if (res?.error) {
+          setSettingsError(res.error);
         }
       },
     );
@@ -538,6 +543,7 @@ export default function Popup() {
                 {savedNotice ? <Check className="w-3.5 h-3.5" /> : '저장'}
               </button>
             </div>
+            {settingsError && <p className="text-[11px] text-rose-400">{settingsError}</p>}
           </div>
 
           <div className="space-y-1.5 pt-2 border-t border-slate-800">

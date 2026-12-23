@@ -9,10 +9,24 @@ export interface GChatWebhookConfig {
 }
 
 const GCHAT_STORAGE_KEY = 'riverscrap_gchat_webhooks_v1';
-const GCHAT_PREFIX = 'https://chat.googleapis.com/v1/spaces/';
+const GCHAT_WEBHOOK_PATH_REGEX = /^\/v1\/spaces\/[A-Za-z0-9_-]+\/messages$/;
 
 export function isValidGChatWebhookUrl(url: string): boolean {
-  return url.trim().startsWith(GCHAT_PREFIX);
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.includes('..')) return false;
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return false;
+    if (parsed.hostname.toLowerCase() !== 'chat.googleapis.com') return false;
+    if (parsed.port !== '') return false;
+    if (parsed.username || parsed.password) return false;
+    if (parsed.hash) return false;
+    if (!GCHAT_WEBHOOK_PATH_REGEX.test(parsed.pathname)) return false;
+    return Boolean(parsed.searchParams.get('key')?.trim() && parsed.searchParams.get('token')?.trim());
+  } catch {
+    return false;
+  }
 }
 
 export function loadGChatWebhooks(): GChatWebhookConfig[] {

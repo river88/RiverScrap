@@ -23,11 +23,42 @@ interface ShareGChatPayload {
   imageCount?: number;
 }
 
-const GCHAT_WEBHOOK_PREFIX = 'https://chat.googleapis.com/v1/spaces/';
+const GCHAT_WEBHOOK_PATH_REGEX = /^\/v1\/spaces\/[A-Za-z0-9_-]+\/messages$/;
 const PREVIEW_CHAR_LIMIT = 240;
 const COLLAPSE_THRESHOLD_CHARS = 300;
 const COLLAPSE_THRESHOLD_LINES = 5;
 const WIDGET_CHUNK_LIMIT = 3400;
+
+/**
+ * SSRF 방어: 단순 prefix 검사가 아니라 URL을 엄격히 파싱하여
+ * 공식 Google Chat Incoming Webhook 엔드포인트만 허용합니다.
+ */
+function parseSafeGChatWebhook(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.includes('..')) {
+    return null;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+
+  if (parsed.protocol !== 'https:') return null;
+  if (parsed.hostname.toLowerCase() !== 'chat.googleapis.com') return null;
+  if (parsed.port !== '') return null;
+  if (parsed.username || parsed.password) return null;
+  if (parsed.hash) return null;
+  if (!GCHAT_WEBHOOK_PATH_REGEX.test(parsed.pathname)) return null;
+
+  const key = parsed.searchParams.get('key')?.trim();
+  const token = parsed.searchParams.get('token')?.trim();
+  if (!key || !token) return null;
+
+  return parsed.toString();
+}
 
 async function readJsonBody<T>(req: VercelRequest): Promise<T> {
   if (req.body && typeof req.body === 'object') {
@@ -59,6 +90,7 @@ async function verifyBearerUser(req: VercelRequest): Promise<{ ok: boolean; deta
   const token = authHeader.slice('Bearer '.length).trim();
   const res = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
     headers: { Authorization: `Bearer ${token}` },
+    redirect: 'error',
   });
   if (!res.ok) {
     return { ok: false, detail: '인증 토큰이 만료되었거나 유효하지 않습니다.' };
@@ -244,6 +276,9 @@ function buildCardsV2Payload(payload: ShareGChatPayload) {
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
     return;
@@ -257,21 +292,23 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     const payload = await readJsonBody<ShareGChatPayload>(req);
-    const webhookUrl = payload.webhookUrl?.trim() ?? '';
+    const safeWebhookUrl = parseSafeGChatWebhook(payload.webhookUrl ?? '');
 
-    if (!webhookUrl.startsWith(GCHAT_WEBHOOK_PREFIX)) {
+    if (!safeWebhookUrl) {
       res.status(400).json({
         error: 'invalid_webhook',
-        detail: '올바른 Google Chat Webhook URL(https://chat.googleapis.com/v1/spaces/...)이 아닙니다.',
+        detail:
+          '올바른 Google Chat Webhook URL(https://chat.googleapis.com/v1/spaces/.../messages?key=...&token=...)이 아닙니다.',
       });
       return;
     }
 
     const cardPayload = buildCardsV2Payload(payload);
-    const chatRes = await fetch(webhookUrl, {
+    const chatRes = await fetch(safeWebhookUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json; charset=UTF-8' },
       body: JSON.stringify(cardPayload),
+      redirect: 'error',
     });
 
     if (!chatRes.ok) {

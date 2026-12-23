@@ -8,6 +8,23 @@ const IMAGES_MARKER = '<!-- riverscrap:images -->';
 const VALID_SOURCE_TYPES = new Set<SourceType>(['facebook', 'news', 'web', 'image', 'capture']);
 
 /**
+ * 사용자 본문/메모 안에 RiverScrap 예약 마커가 들어있어도 섹션이 잘리지 않도록 가역 이스케이프합니다.
+ */
+function escapeReservedMarkers(text: string): string {
+  return text.replace(
+    /<!--\s*((?:escaped:)*riverscrap:(?:memo|images))\s*-->/g,
+    '<!-- escaped:$1 -->',
+  );
+}
+
+function unescapeReservedMarkers(text: string): string {
+  return text.replace(
+    /<!--\s*escaped:((?:escaped:)*riverscrap:(?:memo|images))\s*-->/g,
+    '<!-- $1 -->',
+  );
+}
+
+/**
  * ScrapItem을 Google Drive에 저장할 사람이 읽기 쉬운 Markdown(.md) 문자열로 직렬화합니다.
  */
 export function serializeScrapMarkdown(scrap: ScrapItem): string {
@@ -31,6 +48,7 @@ export function serializeScrapMarkdown(scrap: ScrapItem): string {
     images: scrap.images.map((img) => ({
       filename: img.filename,
       driveFileId: img.driveFileId,
+      ...(img.hash ? { hash: img.hash } : {}),
       ...(img.width !== undefined ? { width: img.width } : {}),
       ...(img.height !== undefined ? { height: img.height } : {}),
       ...(img.mimeType ? { mimeType: img.mimeType } : {}),
@@ -43,12 +61,12 @@ export function serializeScrapMarkdown(scrap: ScrapItem): string {
 
   const body = scrap.content.trim();
   if (body) {
-    sections.push(body);
+    sections.push(escapeReservedMarkers(body));
   }
 
   const memo = scrap.memo.trim();
   if (memo) {
-    sections.push(`${MEMO_MARKER}\n## 메모\n\n${memo}`);
+    sections.push(`${MEMO_MARKER}\n## 메모\n\n${escapeReservedMarkers(memo)}`);
   }
 
   if (scrap.images.length > 0) {
@@ -79,6 +97,11 @@ export function parseScrapMarkdown(
   const rest = fmMatch[2].trim();
 
   const parsed = (YAML.parse(rawYaml) ?? {}) as Partial<ScrapFrontmatter>;
+  const resolvedId = String(parsed.id ?? '').trim() || meta?.driveFileId?.trim() || '';
+  if (!resolvedId) {
+    throw new Error('Invalid RiverScrap markdown: missing scrap id');
+  }
+
   const sourceType: SourceType =
     parsed.sourceType && VALID_SOURCE_TYPES.has(parsed.sourceType) ? parsed.sourceType : 'web';
 
@@ -88,6 +111,7 @@ export function parseScrapMarkdown(
         .map((img) => ({
           filename: String(img.filename),
           driveFileId: String(img.driveFileId),
+          ...(typeof img.hash === 'string' && img.hash ? { hash: img.hash } : {}),
           ...(typeof img.width === 'number' ? { width: img.width } : {}),
           ...(typeof img.height === 'number' ? { height: img.height } : {}),
           ...(typeof img.mimeType === 'string' ? { mimeType: img.mimeType } : {}),
@@ -96,14 +120,14 @@ export function parseScrapMarkdown(
     : [];
 
   // 이미지 섹션 마커 이후는 Drive 직접 열람용 표시 영역이므로 파싱 시 제외
-  const imagesIdx = rest.indexOf(IMAGES_MARKER);
+  const imagesIdx = rest.lastIndexOf(IMAGES_MARKER);
   const beforeImages = (imagesIdx >= 0 ? rest.slice(0, imagesIdx) : rest).trim();
 
   // 메모 섹션 마커 기준으로 본문과 개인 메모를 정확히 분리
   let content = beforeImages;
   let memo = '';
 
-  const memoIdx = beforeImages.indexOf(MEMO_MARKER);
+  const memoIdx = beforeImages.lastIndexOf(MEMO_MARKER);
   if (memoIdx >= 0) {
     content = beforeImages.slice(0, memoIdx).trim();
     const rawMemoSection = beforeImages.slice(memoIdx + MEMO_MARKER.length).trim();
@@ -111,7 +135,7 @@ export function parseScrapMarkdown(
   }
 
   return {
-    id: String(parsed.id ?? ''),
+    id: resolvedId,
     title: String(parsed.title ?? ''),
     createdAt: String(parsed.createdAt ?? ''),
     updatedAt: String(parsed.updatedAt ?? parsed.createdAt ?? ''),
@@ -136,8 +160,8 @@ export function parseScrapMarkdown(
     urlHash: String(parsed.urlHash ?? ''),
     contentHash: String(parsed.contentHash ?? ''),
     images,
-    content,
-    memo,
+    content: unescapeReservedMarkers(content),
+    memo: unescapeReservedMarkers(memo),
     ...(meta?.driveFileId ? { driveFileId: meta.driveFileId } : {}),
     ...(meta?.driveModifiedTime ? { driveModifiedTime: meta.driveModifiedTime } : {}),
   };

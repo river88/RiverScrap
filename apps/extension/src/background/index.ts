@@ -330,6 +330,7 @@ async function handleSaveScrap(draft: ScrapDraft): Promise<{
         filename: img.filename,
         blob: img.blob,
         mimeType: img.mimeType,
+        hash: img.hash,
         width: img.width,
         height: img.height,
       })),

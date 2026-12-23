@@ -5,6 +5,8 @@ export interface ScrapImage {
   filename: string;
   /** Google Drive 파일 ID (Drive API 인증 기반 로딩에 사용) */
   driveFileId: string;
+  /** 이미지 콘텐츠 SHA-256 해시 (본문 수정 시 contentHash 일관 재계산용) */
+  hash?: string;
   width?: number;
   height?: number;
   mimeType?: string;

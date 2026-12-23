@@ -12,6 +12,7 @@ export interface UploadableScrapImage {
   filename: string;
   blob: Blob;
   mimeType: string;
+  hash?: string;
   width?: number;
   height?: number;
 }
@@ -313,6 +314,7 @@ export class GoogleDriveClient {
               meta: {
                 filename: img.filename,
                 driveFileId,
+                ...(img.hash ? { hash: img.hash } : {}),
                 width: img.width,
                 height: img.height,
                 mimeType: img.mimeType,

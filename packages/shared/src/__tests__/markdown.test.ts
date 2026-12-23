@@ -74,4 +74,60 @@ describe('markdown serialization and parsing', () => {
     expect(parsed.memo).toBe('');
     expect(parsed.images).toEqual([]);
   });
+
+  it('preserves reserved section markers inside content and memo without truncation', () => {
+    const trickyContent = [
+      '본문 시작',
+      '<!-- riverscrap:images -->',
+      '중간 내용 <!-- riverscrap:memo --> 계속',
+      '<!-- escaped:riverscrap:images -->',
+      '본문 끝',
+    ].join('\n');
+    const trickyMemo = '메모 안의 <!-- riverscrap:images --> 마커도 유지되어야 함';
+
+    const scrap: ScrapItem = {
+      id: '20261223_160000_abcd',
+      title: '마커 이스케이프 테스트',
+      createdAt: '2026-12-23T16:00:00+09:00',
+      updatedAt: '2026-12-23T16:00:00+09:00',
+      sourceUrl: 'https://example.com/markers',
+      normalizedUrl: 'https://example.com/markers',
+      sourceType: 'web',
+      tags: ['테스트'],
+      favorite: false,
+      urlHash: 'u1',
+      contentHash: 'c1',
+      images: [
+        {
+          filename: '1.webp',
+          driveFileId: 'img-1',
+          hash: 'img-sha256-deadbeef',
+        },
+      ],
+      content: trickyContent,
+      memo: trickyMemo,
+    };
+
+    const md = serializeScrapMarkdown(scrap);
+    const parsed = parseScrapMarkdown(md);
+
+    expect(parsed.content).toBe(trickyContent);
+    expect(parsed.memo).toBe(trickyMemo);
+    expect(parsed.images[0]?.hash).toBe('img-sha256-deadbeef');
+  });
+
+  it('falls back to driveFileId when frontmatter id is missing, and rejects completely missing id', () => {
+    const mdWithoutId = [
+      '---',
+      'title: ID 누락 문서',
+      'createdAt: 2026-12-23T16:00:00+09:00',
+      '---',
+      '본문 내용',
+    ].join('\n');
+
+    const withDriveId = parseScrapMarkdown(mdWithoutId, { driveFileId: 'drive-fallback-123' });
+    expect(withDriveId.id).toBe('drive-fallback-123');
+
+    expect(() => parseScrapMarkdown(mdWithoutId)).toThrow(/missing scrap id/i);
+  });
 });

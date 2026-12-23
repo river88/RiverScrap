@@ -128,8 +128,19 @@ export async function syncWithGoogleDrive(forceFull = false): Promise<ScrapItem[
 }
 
 export async function updateDriveScrap(scrap: ScrapItem): Promise<ScrapItem> {
+  const normalizedUrl = normalizeUrl(scrap.sourceUrl);
+  const urlHash = await computeUrlHash(scrap.sourceUrl);
+  const imageFingerprints = scrap.images
+    .map((img) => img.hash ?? img.driveFileId)
+    .filter(Boolean);
+  const contentHash = await computeContentHash(scrap.content, imageFingerprints);
+
   const updated: ScrapItem = {
     ...scrap,
+    normalizedUrl,
+    urlHash,
+    contentHash,
+    tags: normalizeTagList(scrap.tags),
     updatedAt: new Date().toISOString(),
   };
   const saved = await driveClient.saveScrap(updated);
@@ -194,6 +205,7 @@ export async function createDriveScrap(input: NewScrapInput): Promise<ScrapItem>
       filename: `${scrapId}_${idx + 1}.${opt.extension}`,
       blob: opt.blob,
       mimeType: opt.mimeType,
+      hash: opt.hash,
       width: opt.width,
       height: opt.height,
     })),

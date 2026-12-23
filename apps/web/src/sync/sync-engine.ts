@@ -3,13 +3,11 @@ import {
   computeSafeSyncCheckpoint,
   computeUrlHash,
   createScrapId,
-  extractYearMonth,
   formatLocalIsoTimestamp,
   GoogleDriveClient,
   normalizeTagList,
   normalizeUrl,
   parseScrapMarkdown,
-  type ScrapImage,
   type ScrapItem,
   type SourceType,
   type SyncFileOutcome,
@@ -30,6 +28,43 @@ import {
 const driveClient = new GoogleDriveClient({
   getAccessToken: getValidAccessToken,
 });
+
+/**
+ * 로컬 IndexedDB 캐시 오류(사파리 용량 제한·프라이빗 모드 등)가
+ * 이미 성공한 원격 Google Drive 저장/조회 작업을 실패로 뒤집지 않도록 분리합니다.
+ */
+async function safePutCachedScrap(scrap: ScrapItem): Promise<void> {
+  try {
+    await putCachedScrap(scrap);
+  } catch (err) {
+    console.warn('[RiverScrap] 로컬 스크랩 캐시 저장 실패 (원격 Drive는 정상):', err);
+  }
+}
+
+async function safeDeleteCachedScrap(scrapId: string): Promise<void> {
+  try {
+    await deleteCachedScrap(scrapId);
+  } catch (err) {
+    console.warn('[RiverScrap] 로컬 스크랩 캐시 삭제 실패 (원격 Drive는 정상):', err);
+  }
+}
+
+async function safeGetCachedImage(driveFileId: string): Promise<Blob | null> {
+  try {
+    return await getCachedImage(driveFileId);
+  } catch (err) {
+    console.warn('[RiverScrap] 로컬 이미지 캐시 읽기 실패 (Drive에서 직접 로드):', err);
+    return null;
+  }
+}
+
+async function safePutCachedImage(driveFileId: string, blob: Blob): Promise<void> {
+  try {
+    await putCachedImage(driveFileId, blob);
+  } catch (err) {
+    console.warn('[RiverScrap] 로컬 이미지 캐시 저장 실패 (원격 Drive는 정상):', err);
+  }
+}
 
 /**
  * Google Drive와 로컬 IndexedDB를 증분 동기화합니다.
@@ -103,7 +138,7 @@ export async function updateDriveScrap(scrap: ScrapItem): Promise<ScrapItem> {
     driveFileId: saved.driveFileId,
     driveModifiedTime: saved.modifiedTime,
   };
-  await putCachedScrap(finalItem);
+  await safePutCachedScrap(finalItem);
   return finalItem;
 }
 
@@ -119,12 +154,13 @@ export interface NewScrapInput {
 
 /**
  * 웹 뷰어(클립보드 붙여넣기 / 새 스크랩)에서 신규 스크랩과 이미지를 최적화해 Google Drive에 저장합니다.
+ * 이미지/문서 저장 도중 실패 시 이미 업로드된 고아 이미지를 자동 정리하고,
+ * 로컬 캐시 오류는 원격 저장 결과와 분리해 중복 저장을 방지합니다.
  */
 export async function createDriveScrap(input: NewScrapInput): Promise<ScrapItem> {
   const now = new Date();
   const scrapId = createScrapId(now);
   const createdAt = formatLocalIsoTimestamp(now);
-  const yearMonth = extractYearMonth(createdAt);
   const normalizedUrl = normalizeUrl(input.sourceUrl);
   const urlHash = await computeUrlHash(input.sourceUrl);
   const tags = normalizeTagList(input.tags);
@@ -133,58 +169,47 @@ export async function createDriveScrap(input: NewScrapInput): Promise<ScrapItem>
     input.imageBlobs.map((blob) => optimizeBrowserImage(blob)),
   );
 
-  const uploadedImages: ScrapImage[] = await Promise.all(
-    optimizedImages.map(async (opt, idx) => {
-      const filename = `${scrapId}_${idx + 1}.${opt.extension}`;
-      const driveFileId = await driveClient.uploadImage(yearMonth, filename, opt.blob, opt.mimeType);
-      // 방금 올린 이미지를 로컬 IndexedDB에도 바로 캐싱해 즉시 표시
-      await putCachedImage(driveFileId, opt.blob);
-      return {
-        filename,
-        driveFileId,
-        width: opt.width,
-        height: opt.height,
-        mimeType: opt.mimeType,
-        sizeBytes: opt.blob.size,
-      };
-    }),
-  );
-
   const contentHash = await computeContentHash(
     input.content,
     optimizedImages.map((o) => o.hash),
   );
 
-  const scrap: ScrapItem = {
-    id: scrapId,
-    title: input.title.trim() || '클립보드 스크랩',
-    createdAt,
-    updatedAt: createdAt,
-    sourceUrl: input.sourceUrl.trim(),
-    normalizedUrl,
-    sourceType: input.sourceType,
-    tags,
-    favorite: false,
-    urlHash,
-    contentHash,
-    images: uploadedImages,
-    content: input.content.trim(),
-    memo: input.memo.trim(),
-  };
+  const { scrap: finalItem, uploadedImages } = await driveClient.createScrapWithImages(
+    {
+      id: scrapId,
+      title: input.title.trim() || '클립보드 스크랩',
+      createdAt,
+      updatedAt: createdAt,
+      sourceUrl: input.sourceUrl.trim(),
+      normalizedUrl,
+      sourceType: input.sourceType,
+      tags,
+      favorite: false,
+      urlHash,
+      contentHash,
+      content: input.content.trim(),
+      memo: input.memo.trim(),
+    },
+    optimizedImages.map((opt, idx) => ({
+      filename: `${scrapId}_${idx + 1}.${opt.extension}`,
+      blob: opt.blob,
+      mimeType: opt.mimeType,
+      width: opt.width,
+      height: opt.height,
+    })),
+  );
 
-  const saved = await driveClient.saveScrap(scrap);
-  const finalItem: ScrapItem = {
-    ...scrap,
-    driveFileId: saved.driveFileId,
-    driveModifiedTime: saved.modifiedTime,
-  };
-  await putCachedScrap(finalItem);
+  // 원격 저장이 확정된 뒤 로컬 IndexedDB 캐시 갱신 (실패해도 원격 저장 성공 유지)
+  await Promise.all(
+    uploadedImages.map((item) => safePutCachedImage(item.meta.driveFileId, item.blob)),
+  );
+  await safePutCachedScrap(finalItem);
   return finalItem;
 }
 
 export async function deleteDriveScrap(scrap: ScrapItem): Promise<void> {
   await driveClient.trashScrapWithImages(scrap);
-  await deleteCachedScrap(scrap.id);
+  await safeDeleteCachedScrap(scrap.id);
 }
 
 /**
@@ -221,7 +246,7 @@ export async function loadTrashedScrapsFromDrive(): Promise<ScrapItem[]> {
 
 export async function restoreDriveScrap(scrap: ScrapItem): Promise<void> {
   await driveClient.restoreScrapWithImages(scrap);
-  await putCachedScrap(scrap);
+  await safePutCachedScrap(scrap);
 }
 
 export async function permanentlyDeleteDriveScrap(scrap: ScrapItem): Promise<void> {
@@ -232,10 +257,10 @@ export async function permanentlyDeleteDriveScrap(scrap: ScrapItem): Promise<voi
  * Drive 이미지를 OAuth 인증으로 안전하게 내려받아 IndexedDB에 캐싱하고 Blob을 반환합니다.
  */
 export async function loadDriveImageBlob(driveFileId: string): Promise<Blob> {
-  const cached = await getCachedImage(driveFileId);
+  const cached = await safeGetCachedImage(driveFileId);
   if (cached) return cached;
 
   const blob = await driveClient.downloadBinaryFile(driveFileId);
-  await putCachedImage(driveFileId, blob);
+  await safePutCachedImage(driveFileId, blob);
   return blob;
 }

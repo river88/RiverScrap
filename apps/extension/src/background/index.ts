@@ -2,14 +2,11 @@ import {
   computeContentHash,
   computeUrlHash,
   createScrapId,
-  extractYearMonth,
   formatLocalIsoTimestamp,
   GoogleDriveClient,
   normalizeTagList,
   normalizeUrl,
   type DuplicateCheckResult,
-  type ScrapImage,
-  type ScrapItem,
 } from '@riverscrap/shared';
 import type {
   AuthSession,
@@ -267,7 +264,6 @@ async function handleSaveScrap(draft: ScrapDraft): Promise<{
   const now = new Date();
   const scrapId = createScrapId(now);
   const createdAt = formatLocalIsoTimestamp(now);
-  const yearMonth = extractYearMonth(createdAt);
   const normalizedUrl = normalizeUrl(draft.sourceUrl);
   const urlHash = await computeUrlHash(draft.sourceUrl);
   const tags = normalizeTagList(draft.tags ?? []);
@@ -312,45 +308,32 @@ async function handleSaveScrap(draft: ScrapDraft): Promise<{
   let savedTo: 'drive' | 'local' = 'local';
 
   if (isLoggedIn) {
-    // 2) Google Drive 업로드 (이미지 병렬 업로드 -> .md 저장)
-    const uploadedImages: ScrapImage[] = await Promise.all(
-      optimizedImages.map(async (img) => {
-        const driveFileId = await driveClient.uploadImage(
-          yearMonth,
-          img.filename,
-          img.blob,
-          img.mimeType,
-        );
-        return {
-          filename: img.filename,
-          driveFileId,
-          width: img.width,
-          height: img.height,
-          mimeType: img.mimeType,
-          sizeBytes: img.blob.size,
-        };
-      }),
+    // 2) Google Drive 업로드 (이미지 동시성 제한 업로드 -> .md 저장, 실패 시 고아 이미지 자동 정리)
+    await driveClient.createScrapWithImages(
+      {
+        id: scrapId,
+        title: draft.title,
+        createdAt,
+        updatedAt: createdAt,
+        sourceUrl: draft.sourceUrl,
+        normalizedUrl,
+        sourceType: draft.sourceType,
+        author: draft.author,
+        tags,
+        favorite: false,
+        urlHash,
+        contentHash,
+        content: draft.content,
+        memo: draft.memo ?? '',
+      },
+      optimizedImages.map((img) => ({
+        filename: img.filename,
+        blob: img.blob,
+        mimeType: img.mimeType,
+        width: img.width,
+        height: img.height,
+      })),
     );
-
-    const scrapItem: ScrapItem = {
-      id: scrapId,
-      title: draft.title,
-      createdAt,
-      updatedAt: createdAt,
-      sourceUrl: draft.sourceUrl,
-      normalizedUrl,
-      sourceType: draft.sourceType,
-      author: draft.author,
-      tags,
-      favorite: false,
-      urlHash,
-      contentHash,
-      images: uploadedImages,
-      content: draft.content,
-      memo: draft.memo ?? '',
-    };
-
-    await driveClient.saveScrap(scrapItem);
     savedTo = 'drive';
   } else {
     // 미로그인 시 로컬 테스트 인덱스에 기록

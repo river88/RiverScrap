@@ -152,4 +152,121 @@ describe('GoogleDriveClient', () => {
     await client.permanentlyDeleteScrapWithImages(scrap);
     expect(deletedIds.sort()).toEqual(['img-file-9', 'md-file-9']);
   });
+
+  it('rolls back already-uploaded images if a later image upload fails', async () => {
+    const deletedIds: string[] = [];
+    let imageUploadAttempt = 0;
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+
+      if (method === 'GET' && url.includes('/drive/v3/files?')) {
+        return jsonResponse({ files: [{ id: 'folder-existing' }] });
+      }
+      if (method === 'POST' && url.includes('uploadType=multipart')) {
+        imageUploadAttempt += 1;
+        if (imageUploadAttempt === 1) {
+          return jsonResponse({ id: 'orphan-img-1' });
+        }
+        return new Response('quota exceeded', { status: 500 });
+      }
+      if (method === 'DELETE') {
+        const match = url.match(/\/files\/([^?]+)/);
+        if (match) deletedIds.push(match[1]);
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`Unexpected call: ${method} ${url}`);
+    };
+
+    const client = new GoogleDriveClient({
+      getAccessToken: async () => 'test-token',
+      fetchImpl: mockFetch,
+    });
+
+    await expect(
+      client.createScrapWithImages(
+        {
+          id: 'scrap-fail-img',
+          title: '이미지 실패 테스트',
+          createdAt: '2026-12-23T15:00:00+09:00',
+          updatedAt: '2026-12-23T15:00:00+09:00',
+          sourceUrl: 'https://example.com',
+          normalizedUrl: 'https://example.com',
+          sourceType: 'web',
+          tags: [],
+          favorite: false,
+          urlHash: 'u1',
+          contentHash: 'c1',
+          content: '본문',
+          memo: '',
+        },
+        [
+          { filename: '1.webp', blob: new Blob(['a']), mimeType: 'image/webp' },
+          { filename: '2.webp', blob: new Blob(['b']), mimeType: 'image/webp' },
+        ],
+      ),
+    ).rejects.toThrow();
+
+    expect(deletedIds).toEqual(['orphan-img-1']);
+  });
+
+  it('rolls back all uploaded images if saving the markdown file fails', async () => {
+    const deletedIds: string[] = [];
+    let uploadSeq = 0;
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+
+      if (method === 'GET' && url.includes('/drive/v3/files?')) {
+        return jsonResponse({ files: [{ id: 'folder-existing' }] });
+      }
+      if (method === 'POST' && url.includes('uploadType=multipart')) {
+        uploadSeq += 1;
+        // 첫 2건은 이미지 업로드 성공, 3번째(.md 저장)에서 실패 시뮬레이션
+        if (uploadSeq <= 2) {
+          return jsonResponse({ id: `orphan-img-${uploadSeq}` });
+        }
+        return new Response('drive error', { status: 503 });
+      }
+      if (method === 'DELETE') {
+        const match = url.match(/\/files\/([^?]+)/);
+        if (match) deletedIds.push(match[1]);
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`Unexpected call: ${method} ${url}`);
+    };
+
+    const client = new GoogleDriveClient({
+      getAccessToken: async () => 'test-token',
+      fetchImpl: mockFetch,
+    });
+
+    await expect(
+      client.createScrapWithImages(
+        {
+          id: 'scrap-fail-md',
+          title: 'MD 실패 테스트',
+          createdAt: '2026-12-23T15:00:00+09:00',
+          updatedAt: '2026-12-23T15:00:00+09:00',
+          sourceUrl: 'https://example.com',
+          normalizedUrl: 'https://example.com',
+          sourceType: 'web',
+          tags: [],
+          favorite: false,
+          urlHash: 'u1',
+          contentHash: 'c1',
+          content: '본문',
+          memo: '',
+        },
+        [
+          { filename: '1.webp', blob: new Blob(['a']), mimeType: 'image/webp' },
+          { filename: '2.webp', blob: new Blob(['b']), mimeType: 'image/webp' },
+        ],
+      ),
+    ).rejects.toThrow();
+
+    expect(deletedIds.sort()).toEqual(['orphan-img-1', 'orphan-img-2']);
+  });
 });

@@ -1,6 +1,20 @@
 import { serializeScrapMarkdown } from './markdown';
 import { buildScrapFilename, extractYearMonth } from './normalize';
-import type { DriveFileSummary, DuplicateCheckResult, DuplicateHit, ScrapItem } from './types';
+import type {
+  DriveFileSummary,
+  DuplicateCheckResult,
+  DuplicateHit,
+  ScrapImage,
+  ScrapItem,
+} from './types';
+
+export interface UploadableScrapImage {
+  filename: string;
+  blob: Blob;
+  mimeType: string;
+  width?: number;
+  height?: number;
+}
 
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_BASE = 'https://www.googleapis.com/upload/drive/v3';
@@ -258,6 +272,90 @@ export class GoogleDriveClient {
     );
     const data = (await res.json()) as { id: string; modifiedTime: string };
     return { driveFileId: data.id, modifiedTime: data.modifiedTime };
+  }
+
+  /**
+   * 이미지들을 동시성 제한(기본 3개)으로 업로드한 뒤 .md 스크랩을 저장합니다.
+   * 중간에 이미지 업로드 또는 .md 저장이 실패하면 이미 올라간 고아 이미지를 즉시 보상 삭제합니다.
+   */
+  async createScrapWithImages(
+    scrapWithoutImages: Omit<ScrapItem, 'images' | 'driveFileId' | 'driveModifiedTime'>,
+    images: UploadableScrapImage[],
+    options?: { concurrency?: number },
+  ): Promise<{
+    scrap: ScrapItem;
+    uploadedImages: Array<{ meta: ScrapImage; blob: Blob }>;
+  }> {
+    const yearMonth = extractYearMonth(scrapWithoutImages.createdAt);
+    const concurrency = Math.max(1, options?.concurrency ?? 3);
+    const uploadedDriveIds: string[] = [];
+    const uploadedImages: Array<{ meta: ScrapImage; blob: Blob }> = [];
+
+    const rollbackOrphans = async () => {
+      if (uploadedDriveIds.length === 0) return;
+      await Promise.allSettled(
+        uploadedDriveIds.map((id) => this.permanentlyDeleteFile(id)),
+      );
+    };
+
+    try {
+      for (let i = 0; i < images.length; i += concurrency) {
+        const batch = images.slice(i, i + concurrency);
+        const settled = await Promise.allSettled(
+          batch.map(async (img) => {
+            const driveFileId = await this.uploadImage(
+              yearMonth,
+              img.filename,
+              img.blob,
+              img.mimeType,
+            );
+            return {
+              meta: {
+                filename: img.filename,
+                driveFileId,
+                width: img.width,
+                height: img.height,
+                mimeType: img.mimeType,
+                sizeBytes: img.blob.size,
+              } satisfies ScrapImage,
+              blob: img.blob,
+            };
+          }),
+        );
+
+        let firstError: unknown = null;
+        for (const result of settled) {
+          if (result.status === 'fulfilled') {
+            uploadedDriveIds.push(result.value.meta.driveFileId);
+            uploadedImages.push(result.value);
+          } else if (firstError === null) {
+            firstError = result.reason;
+          }
+        }
+
+        if (firstError !== null) {
+          throw firstError;
+        }
+      }
+
+      const fullScrap: ScrapItem = {
+        ...scrapWithoutImages,
+        images: uploadedImages.map((item) => item.meta),
+      };
+
+      const saved = await this.saveScrap(fullScrap);
+      return {
+        scrap: {
+          ...fullScrap,
+          driveFileId: saved.driveFileId,
+          driveModifiedTime: saved.modifiedTime,
+        },
+        uploadedImages,
+      };
+    } catch (err) {
+      await rollbackOrphans();
+      throw err;
+    }
   }
 
   /**

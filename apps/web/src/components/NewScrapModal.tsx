@@ -75,6 +75,8 @@ export function NewScrapModal({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imagesRef = useRef<PendingImage[]>(images);
   imagesRef.current = images;
+  const savingRef = useRef(false);
+  const submitRef = useRef<() => Promise<void>>(async () => {});
 
   // 언마운트 시 Object URL 정리
   useEffect(() => {
@@ -115,12 +117,13 @@ export function NewScrapModal({
   // 모달 내부에서도 Ctrl+V / Cmd+V로 이미지 추가 및 ESC/Ctrl+Enter 지원
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         onClose();
       } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         e.preventDefault();
-        void handleSubmit();
+        void submitRef.current();
       }
     };
 
@@ -228,6 +231,7 @@ export function NewScrapModal({
     .slice(0, 6);
 
   const handleSubmit = async () => {
+    if (savingRef.current) return;
     const pendingTag = normalizeTag(tagInput);
     const finalTags = pendingTag ? normalizeTagList([...tags, pendingTag]) : tags;
 
@@ -243,6 +247,7 @@ export function NewScrapModal({
           ? 'facebook'
           : 'web';
 
+    savingRef.current = true;
     setSaving(true);
     try {
       await onCreate({
@@ -256,11 +261,13 @@ export function NewScrapModal({
       });
       onClose();
     } catch (err) {
+      savingRef.current = false;
       onNotify(err instanceof Error ? err.message : '저장에 실패했습니다.');
     } finally {
       setSaving(false);
     }
   };
+  submitRef.current = handleSubmit;
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-xs p-0 sm:p-4">
@@ -412,6 +419,7 @@ export function NewScrapModal({
                   value={tagInput}
                   onChange={(e) => setTagInput(e.target.value)}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                     if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
                       e.preventDefault();
                       addTag(tagInput);

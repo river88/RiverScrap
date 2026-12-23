@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -51,10 +51,12 @@ export function ScrapDetailModal({
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+  const savingRef = useRef(false);
 
   useEffect(() => {
     if (suspendEscape) return;
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         if (lightboxIdx !== null) {
@@ -114,6 +116,8 @@ export function ScrapDetailModal({
   };
 
   const handleSaveEdit = async () => {
+    if (savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     try {
       await onSave({
@@ -125,16 +129,20 @@ export function ScrapDetailModal({
       });
       setEditing(false);
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
 
   const handleDelete = async () => {
+    if (savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     try {
       await onDelete(scrap);
       onClose();
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -272,6 +280,7 @@ export function ScrapDetailModal({
                   value={tagInput}
                   onChange={(e) => setTagInput(e.target.value)}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                     if (e.key === 'Enter') {
                       e.preventDefault();
                       addTag(tagInput);

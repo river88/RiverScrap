@@ -1,6 +1,6 @@
 export const APP_NAME = 'RiverScrap';
-export const APP_VERSION = '0.1.15';
-export const APP_UPDATED_AT = '2026-12-23 17:25';
+export const APP_VERSION = '0.1.16';
+export const APP_UPDATED_AT = '2026-12-23 17:50';
 export const DRIVE_ROOT_FOLDER_NAME = 'RiverScrap';
 
 export * from './types';

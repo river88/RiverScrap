@@ -310,6 +310,7 @@ export function ExportModal({
                   value={gchatComment}
                   onChange={(e) => setGchatComment(e.target.value)}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && busyAction === null) {
                       e.preventDefault();
                       void runAction('gchat', async () => {

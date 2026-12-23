@@ -10,8 +10,8 @@ let activePopoverCleanup: (() => void) | null = null;
 
 export function closePreviewPopover(): void {
   if (activePopoverCleanup) {
-    activePopoverCleanup();
-    activePopoverCleanup = null;
+    const fn = activePopoverCleanup;
+    fn();
   }
 }
 
@@ -431,7 +431,14 @@ export function openPreviewPopover(
   renderImages();
   renderTags();
 
+  let isSaving = false;
+  let isSaved = false;
+  let closed = false;
+  let closeTimer: number | null = null;
+  let focusTimer: number | null = null;
+
   tagInput.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
       const clean = normalizeTag(tagInput.value);
@@ -454,7 +461,7 @@ export function openPreviewPopover(
       content: draft.content,
     },
     (res: CheckDuplicatesResponse | undefined) => {
-      if (!res?.ok || !res.result) return;
+      if (closed || !res?.ok || !res.result) return;
       if (res.result.exactMatch) {
         dupBanner.className = 'dup-banner exact';
         dupBanner.textContent = `⚠️ 이미 완전히 동일한 내용이 저장되어 있습니다 (${res.result.exactMatch.name})`;
@@ -466,6 +473,9 @@ export function openPreviewPopover(
   );
 
   const performSave = async () => {
+    // 저장 진행 중이거나 이미 저장 완료된 상태에서는 Ctrl+Enter / Enter 중복 호출 차단
+    if (isSaving || isSaved || closed) return;
+    isSaving = true;
     saveBtn.disabled = true;
     statusEl.className = 'status';
     statusEl.textContent =
@@ -487,7 +497,9 @@ export function openPreviewPopover(
     chrome.runtime.sendMessage(
       { type: 'SAVE_SCRAP', draft: finalDraft },
       (res: SaveScrapResponse | undefined) => {
+        if (closed) return;
         if (chrome.runtime.lastError || !res?.ok) {
+          isSaving = false;
           saveBtn.disabled = false;
           statusEl.className = 'status err';
           statusEl.textContent =
@@ -495,17 +507,20 @@ export function openPreviewPopover(
           return;
         }
 
+        isSaving = false;
+        isSaved = true;
         statusEl.className = 'status ok';
         statusEl.textContent =
           res.savedTo === 'drive'
             ? '✓ Google Drive에 저장 완료!'
             : '✓ 로컬 테스트 저장 완료 (로그인 시 Drive 저장)';
-        setTimeout(() => cleanup(), 1100);
+        closeTimer = window.setTimeout(() => cleanup(), 1100);
       },
     );
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       cleanup();
@@ -516,9 +531,21 @@ export function openPreviewPopover(
   };
 
   const cleanup = () => {
+    if (closed) return;
+    closed = true;
+    if (closeTimer !== null) {
+      window.clearTimeout(closeTimer);
+      closeTimer = null;
+    }
+    if (focusTimer !== null) {
+      window.clearTimeout(focusTimer);
+      focusTimer = null;
+    }
     window.removeEventListener('keydown', onKeyDown, true);
     host.remove();
-    activePopoverCleanup = null;
+    if (activePopoverCleanup === cleanup) {
+      activePopoverCleanup = null;
+    }
   };
 
   saveBtn.addEventListener('click', () => void performSave());
@@ -526,5 +553,7 @@ export function openPreviewPopover(
   window.addEventListener('keydown', onKeyDown, true);
 
   activePopoverCleanup = cleanup;
-  setTimeout(() => tagInput.focus(), 50);
+  focusTimer = window.setTimeout(() => {
+    if (!closed) tagInput.focus();
+  }, 50);
 }

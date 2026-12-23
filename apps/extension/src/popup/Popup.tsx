@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bookmark,
@@ -62,6 +62,8 @@ export default function Popup() {
   const [clipStatus, setClipStatus] = useState<{ type: 'info' | 'ok' | 'err'; text: string } | null>(
     null,
   );
+  const clipSavingRef = useRef(false);
+  const clipCloseTimerRef = useRef<number | null>(null);
 
   const loadState = () => {
     chrome.runtime.sendMessage(
@@ -81,6 +83,11 @@ export default function Popup() {
 
   useEffect(() => {
     loadState();
+    return () => {
+      if (clipCloseTimerRef.current !== null) {
+        window.clearTimeout(clipCloseTimerRef.current);
+      }
+    };
   }, []);
 
   const triggerTabAction = async (msg: ExtensionMessage) => {
@@ -187,7 +194,8 @@ export default function Popup() {
   };
 
   const handleSaveClipboardDraft = () => {
-    if (!clipDraft) return;
+    if (!clipDraft || clipBusy || clipSavingRef.current) return;
+    clipSavingRef.current = true;
     const pendingTag = normalizeTag(clipTagInput);
     const finalTags = pendingTag ? normalizeTagList([...clipTags, pendingTag]) : clipTags;
 
@@ -208,8 +216,9 @@ export default function Popup() {
     chrome.runtime.sendMessage(
       { type: 'SAVE_SCRAP', draft: finalDraft } satisfies ExtensionMessage,
       (res: SaveScrapResponse | undefined) => {
-        setClipBusy(false);
         if (chrome.runtime.lastError || !res?.ok) {
+          clipSavingRef.current = false;
+          setClipBusy(false);
           setClipStatus({
             type: 'err',
             text: res?.error || chrome.runtime.lastError?.message || '저장에 실패했습니다.',
@@ -225,9 +234,12 @@ export default function Popup() {
               : '✓ 로컬 테스트 저장 완료!',
         });
         loadState();
-        setTimeout(() => {
+        clipCloseTimerRef.current = window.setTimeout(() => {
+          clipSavingRef.current = false;
+          setClipBusy(false);
           setClipDraft(null);
           setClipStatus(null);
+          clipCloseTimerRef.current = null;
         }, 1000);
       },
     );
@@ -246,6 +258,7 @@ export default function Popup() {
       <div
         className="bg-slate-950 text-slate-100 p-4 space-y-3"
         onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
           if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
             e.preventDefault();
             handleSaveClipboardDraft();
@@ -346,6 +359,7 @@ export default function Popup() {
             value={clipTagInput}
             onChange={(e) => setClipTagInput(e.target.value)}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
                 e.preventDefault();
                 const clean = normalizeTag(clipTagInput);
@@ -579,6 +593,7 @@ export default function Popup() {
                 value={pinnedTagInput}
                 onChange={(e) => setPinnedTagInput(e.target.value)}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                   if (e.key === 'Enter') {
                     e.preventDefault();
                     const clean = normalizeTag(pinnedTagInput);

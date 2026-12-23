@@ -8,12 +8,15 @@ interface AuthCallbackViewProps {
   onBackToLogin: (error: string) => void;
 }
 
+const HANDOFF_TIMEOUT_MS = 30_000;
+
 export function AuthCallbackView({ mode, onSuccess, onBackToLogin }: AuthCallbackViewProps) {
   const [status, setStatus] = useState<'working' | 'extension-done' | 'error'>('working');
   const [message, setMessage] = useState('Google 로그인을 처리하고 있습니다...');
 
   useEffect(() => {
     let cancelled = false;
+    let cleanupHandoff: (() => void) | null = null;
 
     if (mode === 'extension-start') {
       setMessage('브라우저 확장 프로그램용 Google 로그인을 시작합니다...');
@@ -23,7 +26,9 @@ export function AuthCallbackView({ mode, onSuccess, onBackToLogin }: AuthCallbac
           setMessage(err instanceof Error ? err.message : '로그인 시작에 실패했습니다.');
         }
       });
-      return;
+      return () => {
+        cancelled = true;
+      };
     }
 
     completeOAuthCallback(window.location.search)
@@ -32,31 +37,66 @@ export function AuthCallbackView({ mode, onSuccess, onBackToLogin }: AuthCallbac
         window.history.replaceState({}, '', '/');
 
         if (forExtension) {
-          // 크롬/웨일 확장 프로그램의 Content Script와 안전하게 토큰 핸드셰이크
+          // 크롬/웨일 확장 프로그램의 Content Script와 일회성 안전 핸드셰이크
           setStatus('extension-done');
           setMessage('확장 프로그램에 로그인 정보를 전달하고 있습니다...');
 
+          let pendingSession: AuthSession | null = session;
+          let closeTimer: number | null = null;
+          let expireTimer: number | null = null;
+
+          const teardown = () => {
+            pendingSession = null;
+            window.removeEventListener('message', onMsg);
+            if (expireTimer !== null) {
+              window.clearTimeout(expireTimer);
+              expireTimer = null;
+            }
+          };
+
           const sendTokens = () => {
+            if (!pendingSession) return;
             window.postMessage(
               {
                 type: 'RIVERSCRAP_EXT_TOKENS',
-                payload: session,
+                payload: pendingSession,
               },
               window.location.origin,
             );
           };
 
           const onMsg = (event: MessageEvent) => {
-            if (event.origin !== window.location.origin) return;
+            if (event.source !== window || event.origin !== window.location.origin) return;
             if (event.data?.type === 'RIVERSCRAP_EXT_READY') {
               sendTokens();
             } else if (event.data?.type === 'RIVERSCRAP_EXT_ACK') {
-              setMessage('로그인 완료! 이 탭은 자동으로 닫히거나 닫으셔도 됩니다.');
-              setTimeout(() => window.close(), 800);
+              teardown();
+              if (!cancelled) {
+                setMessage('로그인 완료! 이 탭은 자동으로 닫히거나 닫으셔도 됩니다.');
+              }
+              closeTimer = window.setTimeout(() => window.close(), 800);
             }
           };
 
           window.addEventListener('message', onMsg);
+          expireTimer = window.setTimeout(() => {
+            teardown();
+            if (!cancelled) {
+              setStatus('error');
+              setMessage(
+                '확장 프로그램 응답 시간이 초과되었습니다. RiverScrap 확장이 활성화되어 있는지 확인 후 다시 시도해 주세요.',
+              );
+            }
+          }, HANDOFF_TIMEOUT_MS);
+
+          cleanupHandoff = () => {
+            teardown();
+            if (closeTimer !== null) {
+              window.clearTimeout(closeTimer);
+              closeTimer = null;
+            }
+          };
+
           sendTokens();
           return;
         }
@@ -72,6 +112,7 @@ export function AuthCallbackView({ mode, onSuccess, onBackToLogin }: AuthCallbac
 
     return () => {
       cancelled = true;
+      cleanupHandoff?.();
     };
   }, [mode, onSuccess]);
 

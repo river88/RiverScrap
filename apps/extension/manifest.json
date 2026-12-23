@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "RiverScrap",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "페이스북, 뉴스, 웹페이지의 텍스트와 이미지를 원클릭으로 스크랩해 Google Drive에 영구 저장합니다.",
   "icons": {
     "16": "icons/icon-16.png",

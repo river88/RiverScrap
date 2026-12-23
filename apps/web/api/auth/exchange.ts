@@ -17,20 +17,27 @@ interface ExchangePayload {
   redirectUri?: string;
 }
 
+const ALLOWED_WEB_ORIGINS = new Set([
+  'https://riverscrap.vercel.app',
+  'http://localhost:5173',
+  ...(process.env.ALLOWED_ORIGIN ? [process.env.ALLOWED_ORIGIN.trim().replace(/\/+$/, '')] : []),
+]);
+
 function applyCors(req: VercelRequest, res: VercelResponse): boolean {
   const origin = req.headers.origin;
   if (
     origin &&
-    (origin.startsWith('chrome-extension://') ||
-      origin.startsWith('whale-extension://') ||
-      origin.startsWith('http://localhost:') ||
-      origin.endsWith('.vercel.app'))
+    (ALLOWED_WEB_ORIGINS.has(origin) ||
+      origin.startsWith('chrome-extension://') ||
+      origin.startsWith('whale-extension://'))
   ) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
   }
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
 
   if (req.method === 'OPTIONS') {
     res.status(204).end();

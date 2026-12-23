@@ -1,5 +1,6 @@
 import {
   computeContentHash,
+  computeSafeSyncCheckpoint,
   computeUrlHash,
   createScrapId,
   extractYearMonth,
@@ -11,6 +12,7 @@ import {
   type ScrapImage,
   type ScrapItem,
   type SourceType,
+  type SyncFileOutcome,
 } from '@riverscrap/shared';
 import { getValidAccessToken } from '../auth/oauth';
 import { optimizeBrowserImage } from './image-optimizer';
@@ -51,6 +53,7 @@ export async function syncWithGoogleDrive(forceFull = false): Promise<ScrapItem[
 
   // 2. 변경된 파일만 병렬(동시 5개 제한)로 내려받아 파싱
   const updatedScraps: ScrapItem[] = [];
+  const outcomes: SyncFileOutcome[] = [];
   const batchSize = 5;
   for (let i = 0; i < changedFiles.length; i += batchSize) {
     const batch = changedFiles.slice(i, i + batchSize);
@@ -64,20 +67,27 @@ export async function syncWithGoogleDrive(forceFull = false): Promise<ScrapItem[
       }),
     );
 
-    for (const result of settled) {
+    settled.forEach((result, idx) => {
+      const file = batch[idx];
       if (result.status === 'fulfilled') {
         updatedScraps.push(result.value);
+        outcomes.push({ modifiedTime: file.modifiedTime, ok: true });
+      } else {
+        console.warn('[RiverScrap] 동기화 파일 다운로드/파싱 실패 (다음 동기화에서 재시도):', file.id, result.reason);
+        outcomes.push({ modifiedTime: file.modifiedTime, ok: false });
       }
-    }
+    });
   }
 
   if (updatedScraps.length > 0) {
     await putCachedScraps(updatedScraps);
   }
 
-  // 최신 수정 시각 기록
-  const newestTime = changedFiles[0]?.modifiedTime ?? new Date().toISOString();
-  await setLastSyncTime(newestTime);
+  // 실패 파일 이전까지의 연속 성공 서버 시각만 체크포인트로 반영 (변경 0건이면 기존 시각 유지)
+  const nextCheckpoint = computeSafeSyncCheckpoint(lastSync, outcomes);
+  if (nextCheckpoint && nextCheckpoint !== lastSync) {
+    await setLastSyncTime(nextCheckpoint);
+  }
 
   return getAllCachedScraps();
 }
